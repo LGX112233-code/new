@@ -2143,6 +2143,618 @@ def export_csv():
     return response
 
 
+# ==================== Excel 导出模块 ====================
+
+@app.route('/export/excel')
+@login_required
+def export_excel():
+    """导出账单为 Excel（含汇总 + 明细 + 分类统计）"""
+    user_id = session['user_id']
+    month = request.args.get('month', '')
+    rec_type = request.args.get('type', '')
+
+    query = Record.query.filter_by(user_id=user_id)
+    if month:
+        try:
+            year, month_num = month.split('-')
+            start = datetime(int(year), int(month_num), 1).date()
+            if int(month_num) == 12:
+                end = datetime(int(year) + 1, 1, 1).date()
+            else:
+                end = datetime(int(year), int(month_num) + 1, 1).date()
+            query = query.filter(Record.date >= start, Record.date < end)
+        except (ValueError, IndexError):
+            pass
+    if rec_type in ('income', 'expense'):
+        query = query.filter_by(type=rec_type)
+
+    records = query.order_by(Record.date.desc()).all()
+
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, Alignment, PatternFill, Border, Side, numbers
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        return jsonify({'error': 'Excel 导出需要安装 openpyxl 库: pip install openpyxl'}), 500
+
+    wb = Workbook()
+
+    # ---- Sheet 1: 汇总 ----
+    ws_summary = wb.active
+    ws_summary.title = '收支汇总'
+
+    # 样式
+    header_font = Font(name='微软雅黑', size=14, bold=True, color='FFFFFF')
+    header_fill = PatternFill(start_color='6366F1', end_color='6366F1', fill_type='solid')
+    sub_font = Font(name='微软雅黑', size=11, bold=True)
+    normal_font = Font(name='微软雅黑', size=10)
+    money_font = Font(name='微软雅黑', size=10)
+    thin_border = Border(
+        left=Side(style='thin', color='D1D5DB'),
+        right=Side(style='thin', color='D1D5DB'),
+        top=Side(style='thin', color='D1D5DB'),
+        bottom=Side(style='thin', color='D1D5DB'),
+    )
+    center_align = Alignment(horizontal='center', vertical='center')
+    right_align = Alignment(horizontal='right', vertical='center')
+
+    # 标题行
+    ws_summary.merge_cells('A1:E1')
+    title_cell = ws_summary['A1']
+    title_cell.value = '个人财务账单报表'
+    title_cell.font = Font(name='微软雅黑', size=18, bold=True, color='1E293B')
+    title_cell.alignment = Alignment(horizontal='center', vertical='center')
+    ws_summary.row_dimensions[1].height = 35
+
+    user = User.query.get(user_id)
+    ws_summary.merge_cells('A2:E2')
+    ws_summary['A2'].value = f'用户: {user.username}    导出时间: {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")}'
+    ws_summary['A2'].font = Font(name='微软雅黑', size=10, color='64748B')
+    ws_summary['A2'].alignment = Alignment(horizontal='center')
+
+    if month:
+        ws_summary.merge_cells('A3:E3')
+        ws_summary['A3'].value = f'月份: {month}'
+        ws_summary['A3'].font = Font(name='微软雅黑', size=10, color='64748B')
+        ws_summary['A3'].alignment = Alignment(horizontal='center')
+
+    # 汇总数据
+    total_income = sum(r.amount for r in records if r.type == 'income')
+    total_expense = sum(r.amount for r in records if r.type == 'expense')
+    balance = total_income - total_expense
+
+    summary_start_row = 5
+    summary_headers = ['指标', '金额', '说明']
+    for col, h in enumerate(summary_headers, 1):
+        cell = ws_summary.cell(row=summary_start_row, column=col, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = thin_border
+
+    summary_data = [
+        ['收入合计', total_income, f'共 {sum(1 for r in records if r.type == "income")} 笔'],
+        ['支出合计', total_expense, f'共 {sum(1 for r in records if r.type == "expense")} 笔'],
+        ['结余', balance, '收入 - 支出'],
+    ]
+    for i, row_data in enumerate(summary_data):
+        row = summary_start_row + 1 + i
+        for col, val in enumerate(row_data, 1):
+            cell = ws_summary.cell(row=row, column=col, value=val)
+            cell.font = normal_font
+            cell.border = thin_border
+            if col == 2:
+                cell.number_format = '¥#,##0.00'
+                cell.alignment = right_align
+                if i == 2:
+                    cell.font = Font(name='微软雅黑', size=10, bold=True, color='059669' if balance >= 0 else 'DC2626')
+            else:
+                cell.alignment = center_align
+
+    ws_summary.column_dimensions['A'].width = 16
+    ws_summary.column_dimensions['B'].width = 20
+    ws_summary.column_dimensions['C'].width = 25
+
+    # 分类统计
+    cat_row = summary_start_row + 5
+    ws_summary.merge_cells(f'A{cat_row}:C{cat_row}')
+    ws_summary.cell(row=cat_row, column=1, value='分类支出统计').font = sub_font
+
+    cat_headers = ['分类', '金额', '占比', '笔数']
+    for col, h in enumerate(cat_headers, 1):
+        cell = ws_summary.cell(row=cat_row + 1, column=col, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = thin_border
+
+    cat_totals = {}
+    for r in records:
+        if r.type == 'expense':
+            cat_totals[r.category] = cat_totals.get(r.category, {'amount': 0, 'count': 0})
+            cat_totals[r.category]['amount'] += r.amount
+            cat_totals[r.category]['count'] += 1
+
+    sorted_cats = sorted(cat_totals.items(), key=lambda x: x[1]['amount'], reverse=True)
+    for i, (cat, stats) in enumerate(sorted_cats):
+        row = cat_row + 2 + i
+        pct = (stats['amount'] / total_expense * 100) if total_expense > 0 else 0
+        data = [cat, stats['amount'], f'{pct:.1f}%', stats['count']]
+        for col, val in enumerate(data, 1):
+            cell = ws_summary.cell(row=row, column=col, value=val)
+            cell.font = normal_font
+            cell.border = thin_border
+            if col == 2:
+                cell.number_format = '¥#,##0.00'
+                cell.alignment = right_align
+            else:
+                cell.alignment = center_align
+
+    ws_summary.column_dimensions['D'].width = 10
+
+    # ---- Sheet 2: 明细 ----
+    ws_detail = wb.create_sheet('交易明细')
+
+    detail_headers = ['日期', '类型', '分类', '金额', '备注', '来源']
+    for col, h in enumerate(detail_headers, 1):
+        cell = ws_detail.cell(row=1, column=col, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center_align
+        cell.border = thin_border
+
+    for i, r in enumerate(records):
+        row = i + 2
+        data = [
+            r.date.strftime('%Y-%m-%d'),
+            '收入' if r.type == 'income' else '支出',
+            r.category,
+            r.amount,
+            r.description or '',
+            r.source or 'manual',
+        ]
+        for col, val in enumerate(data, 1):
+            cell = ws_detail.cell(row=row, column=col, value=val)
+            cell.font = normal_font
+            cell.border = thin_border
+            if col == 4:
+                cell.number_format = '¥#,##0.00'
+                cell.alignment = right_align
+            else:
+                cell.alignment = center_align
+        # 隔行变色
+        if i % 2 == 0:
+            for col in range(1, 7):
+                ws_detail.cell(row=row, column=col).fill = PatternFill(start_color='F8FAFC', end_color='F8FAFC', fill_type='solid')
+
+    ws_detail.column_dimensions['A'].width = 14
+    ws_detail.column_dimensions['B'].width = 10
+    ws_detail.column_dimensions['C'].width = 14
+    ws_detail.column_dimensions['D'].width = 16
+    ws_detail.column_dimensions['E'].width = 30
+    ws_detail.column_dimensions['F'].width = 12
+
+    # 冻结首行
+    ws_detail.freeze_panes = 'A2'
+
+    # 输出
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    response = make_response(buf.getvalue())
+    response.headers['Content-Type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    response.headers['Content-Disposition'] = \
+        f'attachment; filename=finance_{datetime.now(timezone.utc).strftime("%Y%m%d")}.xlsx'
+    return response
+
+
+# ==================== 每日收支柱状图 API ====================
+
+@app.route('/api/stats/daily_bars')
+@login_required
+def api_daily_bars():
+    """每日收支柱状图数据"""
+    user_id = session['user_id']
+    month = request.args.get('month', datetime.now(timezone.utc).strftime('%Y-%m'))
+
+    try:
+        year, month_num = month.split('-')
+        y, m = int(year), int(month_num)
+        start = datetime(y, m, 1).date()
+        if m == 12:
+            end = datetime(y + 1, 1, 1).date()
+        else:
+            end = datetime(y, m + 1, 1).date()
+    except (ValueError, IndexError):
+        return jsonify({'error': '无效的月份格式'}), 400
+
+    import calendar
+    days_in_month = calendar.monthrange(y, m)[1]
+
+    records = Record.query.filter(
+        Record.user_id == user_id,
+        Record.date >= start,
+        Record.date < end,
+    ).all()
+
+    daily_income = {}
+    daily_expense = {}
+    for r in records:
+        day = r.date.day
+        if r.type == 'income':
+            daily_income[day] = daily_income.get(day, 0) + r.amount
+        else:
+            daily_expense[day] = daily_expense.get(day, 0) + r.amount
+
+    days = []
+    income_series = []
+    expense_series = []
+    for d in range(1, days_in_month + 1):
+        days.append(f'{d}日')
+        income_series.append(round(daily_income.get(d, 0), 2))
+        expense_series.append(round(daily_expense.get(d, 0), 2))
+
+    return jsonify({
+        'month': month,
+        'days': days,
+        'income': income_series,
+        'expense': expense_series,
+    })
+
+
+# ==================== 消费热力图 API ====================
+
+@app.route('/api/stats/heatmap')
+@login_required
+def api_heatmap():
+    """消费热力图数据 - 按星期×小时 或 按日期"""
+    user_id = session['user_id']
+    month = request.args.get('month', datetime.now(timezone.utc).strftime('%Y-%m'))
+    mode = request.args.get('mode', 'weekday_hour')  # 'weekday_hour' 或 'date'
+
+    try:
+        year, month_num = month.split('-')
+        y, m = int(year), int(month_num)
+        start = datetime(y, m, 1).date()
+        if m == 12:
+            end = datetime(y + 1, 1, 1).date()
+        else:
+            end = datetime(y, m + 1, 1).date()
+    except (ValueError, IndexError):
+        return jsonify({'error': '无效的月份格式'}), 400
+
+    records = Record.query.filter(
+        Record.user_id == user_id,
+        Record.type == 'expense',
+        Record.date >= start,
+        Record.date < end,
+    ).all()
+
+    if mode == 'weekday':
+        # 按星期聚合
+        weekday_names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+        weekday_totals = {i: 0 for i in range(7)}
+        weekday_counts = {i: 0 for i in range(7)}
+
+        for r in records:
+            wd = r.date.weekday()  # 0=周一, 6=周日
+            weekday_totals[wd] += r.amount
+            weekday_counts[wd] += 1
+
+        data = []
+        for i in range(7):
+            data.append({
+                'day': weekday_names[i],
+                'total': round(weekday_totals[i], 2),
+                'count': weekday_counts[i],
+                'avg': round(weekday_totals[i] / weekday_counts[i], 2) if weekday_counts[i] > 0 else 0,
+            })
+        return jsonify({'mode': mode, 'month': month, 'data': data})
+
+    else:
+        # 按日期热力值（每日消费总额）
+        import calendar
+        days_in_month = calendar.monthrange(y, m)[1]
+
+        daily_amounts = {}
+        for r in records:
+            day = r.date.day
+            daily_amounts[day] = daily_amounts.get(day, 0) + r.amount
+
+        data = []
+        for d in range(1, days_in_month + 1):
+            date_obj = datetime(y, m, d).date()
+            wd = date_obj.weekday()
+            data.append({
+                'date': f'{m}/{d}',
+                'day': d,
+                'weekday': wd,
+                'total': round(daily_amounts.get(d, 0), 2),
+            })
+
+        return jsonify({
+            'mode': mode,
+            'month': month,
+            'year': y,
+            'days_in_month': days_in_month,
+            'first_weekday': datetime(y, m, 1).date().weekday(),
+            'data': data,
+        })
+
+
+# ==================== 消费建议引擎 ====================
+
+def _generate_advice(user_id, month):
+    """基于规则生成消费建议"""
+    try:
+        year, month_num = month.split('-')
+        y, m = int(year), int(month_num)
+        start = datetime(y, m, 1).date()
+        if m == 12:
+            end = datetime(y + 1, 1, 1).date()
+            prev_start = datetime(y, 11, 1).date()
+            prev_end = datetime(y, 12, 1).date()
+        else:
+            end = datetime(y, m + 1, 1).date()
+            if m == 1:
+                prev_start = datetime(y - 1, 12, 1).date()
+                prev_end = datetime(y, 1, 1).date()
+            else:
+                prev_start = datetime(y, m - 1, 1).date()
+                prev_end = datetime(y, m, 1).date()
+    except (ValueError, IndexError):
+        return []
+
+    # 本月记录
+    records = Record.query.filter(
+        Record.user_id == user_id,
+        Record.date >= start,
+        Record.date < end,
+    ).all()
+
+    # 上月记录
+    prev_records = Record.query.filter(
+        Record.user_id == user_id,
+        Record.date >= prev_start,
+        Record.date < prev_end,
+    ).all()
+
+    expenses = [r for r in records if r.type == 'expense']
+    incomes = [r for r in records if r.type == 'income']
+    prev_expenses = [r for r in prev_records if r.type == 'expense']
+
+    total_expense = sum(r.amount for r in expenses)
+    total_income = sum(r.amount for r in incomes)
+    prev_total_expense = sum(r.amount for r in prev_expenses)
+
+    advice_list = []
+
+    # 1. 餐饮支出占比过高
+    food_total = sum(r.amount for r in expenses if r.category == '餐饮美食')
+    if total_expense > 0 and (food_total / total_expense) > 0.4:
+        advice_list.append({
+            'level': 'warning',
+            'title': '餐饮支出占比过高',
+            'detail': f'本月餐饮支出 ¥{food_total:.0f}，占总支出 {(food_total/total_expense*100):.0f}%，超过建议阈值 40%。建议减少外卖频率，尝试自己做饭。',
+            'icon': '🍽️',
+        })
+
+    # 2. 月度支出环比大幅增长
+    if prev_total_expense > 0:
+        change_pct = (total_expense - prev_total_expense) / prev_total_expense * 100
+        if change_pct > 30:
+            advice_list.append({
+                'level': 'danger',
+                'title': '支出大幅增长',
+                'detail': f'本月支出较上月增长 {change_pct:.0f}%（上月 ¥{prev_total_expense:.0f} → 本月 ¥{total_expense:.0f}），请检查是否有非必要消费。',
+                'icon': '📈',
+            })
+        elif change_pct < -20:
+            advice_list.append({
+                'level': 'success',
+                'title': '支出显著下降',
+                'detail': f'本月支出较上月减少 {abs(change_pct):.0f}%，消费控制得很好，继续保持！',
+                'icon': '🎉',
+            })
+
+    # 3. 收支结余率
+    if total_income > 0:
+        saving_rate = (total_income - total_expense) / total_income * 100
+        if saving_rate < 20:
+            advice_list.append({
+                'level': 'warning',
+                'title': '储蓄率偏低',
+                'detail': f'本月结余率仅 {saving_rate:.0f}%，建议将储蓄率保持在 30% 以上。可以考虑设定每月固定储蓄目标。',
+                'icon': '💰',
+            })
+        elif saving_rate >= 50:
+            advice_list.append({
+                'level': 'success',
+                'title': '储蓄率优秀',
+                'detail': f'本月结余率达到 {saving_rate:.0f}%，财务状况良好！可以考虑将结余资金进行理财投资。',
+                'icon': '🏆',
+            })
+
+    # 4. 购物消费占比
+    shop_total = sum(r.amount for r in expenses if r.category == '购物消费')
+    if total_expense > 0 and (shop_total / total_expense) > 0.25:
+        advice_list.append({
+            'level': 'info',
+            'title': '购物支出需关注',
+            'detail': f'本月购物消费 ¥{shop_total:.0f}，占比 {(shop_total/total_expense*100):.0f}%。建议区分"想要"和"需要"，避免冲动消费。',
+            'icon': '🛒',
+        })
+
+    # 5. 休闲娱乐支出提醒
+    fun_total = sum(r.amount for r in expenses if r.category == '休闲娱乐')
+    if total_expense > 0 and (fun_total / total_expense) > 0.15:
+        advice_list.append({
+            'level': 'info',
+            'title': '娱乐支出提醒',
+            'detail': f'本月休闲娱乐 ¥{fun_total:.0f}，占比 {(fun_total/total_expense*100):.0f}%。适度娱乐有益身心，但需注意控制预算。',
+            'icon': '🎮',
+        })
+
+    # 6. 无收入提醒
+    if total_income == 0 and total_expense > 0:
+        advice_list.append({
+            'level': 'danger',
+            'title': '本月无收入记录',
+            'detail': '本月暂无收入记录，请及时记录工资、奖金等收入，确保财务数据完整。',
+            'icon': '⚠️',
+        })
+
+    # 7. 零支出日统计
+    import calendar
+    days_in_month = calendar.monthrange(y, m)[1]
+    expense_days = set(r.date.day for r in expenses)
+    zero_days = days_in_month - len(expense_days)
+    if zero_days > 10:
+        advice_list.append({
+            'level': 'success',
+            'title': '零支出日较多',
+            'detail': f'本月有 {zero_days} 天没有支出记录，良好的消费习惯值得肯定！',
+            'icon': '✅',
+        })
+
+    return advice_list
+
+
+@app.route('/api/analytics/advice')
+@login_required
+def api_advice():
+    """获取消费建议"""
+    month = request.args.get('month', datetime.now(timezone.utc).strftime('%Y-%m'))
+    advice = _generate_advice(session['user_id'], month)
+    return jsonify({
+        'month': month,
+        'advice': advice,
+        'count': len(advice),
+    })
+
+
+# ==================== Markdown 报告导出 ====================
+
+@app.route('/export/markdown')
+@login_required
+def export_markdown():
+    """导出月度消费报告为 Markdown"""
+    user_id = session['user_id']
+    month = request.args.get('month', datetime.now(timezone.utc).strftime('%Y-%m'))
+
+    try:
+        year, month_num = month.split('-')
+        y, m = int(year), int(month_num)
+        start = datetime(y, m, 1).date()
+        if m == 12:
+            end = datetime(y + 1, 1, 1).date()
+        else:
+            end = datetime(y, m + 1, 1).date()
+    except (ValueError, IndexError):
+        return jsonify({'error': '无效的月份格式'}), 400
+
+    records = Record.query.filter(
+        Record.user_id == user_id,
+        Record.date >= start,
+        Record.date < end,
+    ).order_by(Record.date.desc()).all()
+
+    expenses = [r for r in records if r.type == 'expense']
+    incomes = [r for r in records if r.type == 'income']
+
+    total_expense = sum(r.amount for r in expenses)
+    total_income = sum(r.amount for r in incomes)
+    balance = total_income - total_expense
+
+    # 分类统计
+    cat_totals = {}
+    for r in expenses:
+        cat_totals[r.category] = cat_totals.get(r.category, 0) + r.amount
+
+    # 消费建议
+    advice = _generate_advice(user_id, month)
+
+    user = User.query.get(user_id)
+
+    # 构建 Markdown
+    lines = []
+    lines.append(f'# 个人财务月度报告')
+    lines.append(f'')
+    lines.append(f'**用户**: {user.username}  ')
+    lines.append(f'**报告月份**: {year}年{m}月  ')
+    lines.append(f'**生成时间**: {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")}  ')
+    lines.append(f'')
+    lines.append(f'---')
+    lines.append(f'')
+    lines.append(f'## 📊 收支概览')
+    lines.append(f'')
+    lines.append(f'| 指标 | 金额 |')
+    lines.append(f'|------|------|')
+    lines.append(f'| 总收入 | ¥{total_income:,.2f} |')
+    lines.append(f'| 总支出 | ¥{total_expense:,.2f} |')
+    lines.append(f'| 结余 | ¥{balance:,.2f} |')
+    lines.append(f'| 储蓄率 | {(balance/total_income*100):.1f}% |' if total_income > 0 else '| 储蓄率 | N/A |')
+    lines.append(f'')
+    lines.append(f'---')
+    lines.append(f'')
+    lines.append(f'## 📈 分类支出统计')
+    lines.append(f'')
+    lines.append(f'| 分类 | 金额 | 占比 |')
+    lines.append(f'|------|------|------|')
+    sorted_cats = sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)
+    for cat, amt in sorted_cats:
+        pct = (amt / total_expense * 100) if total_expense > 0 else 0
+        bar = '█' * int(pct / 2)
+        lines.append(f'| {cat} | ¥{amt:,.2f} | {pct:.1f}% {bar} |')
+    lines.append(f'')
+    lines.append(f'---')
+    lines.append(f'')
+
+    # 消费建议
+    if advice:
+        lines.append(f'## 💡 消费建议')
+        lines.append(f'')
+        for a in advice:
+            level_emoji = {'warning': '⚠️', 'danger': '🔴', 'success': '✅', 'info': 'ℹ️'}.get(a['level'], '•')
+            lines.append(f'- {level_emoji} **{a["title"]}**: {a["detail"]}')
+            lines.append(f'')
+    else:
+        lines.append(f'## 💡 消费建议')
+        lines.append(f'')
+        lines.append(f'本月数据正常，暂无特别建议。继续保持良好的消费习惯！')
+        lines.append(f'')
+
+    lines.append(f'---')
+    lines.append(f'')
+
+    # 明细列表
+    lines.append(f'## 📋 交易明细（最近 20 条）')
+    lines.append(f'')
+    lines.append(f'| 日期 | 类型 | 分类 | 金额 | 备注 |')
+    lines.append(f'|------|------|------|------|------|')
+    for r in records[:20]:
+        type_icon = '💰' if r.type == 'income' else '💸'
+        lines.append(f'| {r.date.strftime("%m-%d")} | {type_icon} {"收入" if r.type == "income" else "支出"} | {r.category} | ¥{r.amount:,.2f} | {r.description or "-"} |')
+    lines.append(f'')
+
+    if len(records) > 20:
+        lines.append(f'> *仅展示最近 20 条，共 {len(records)} 条记录*')
+        lines.append(f'')
+
+    lines.append(f'---')
+    lines.append(f'')
+    lines.append(f'*本报告由 个人财务记账与消费分析系统 自动生成*')
+
+    md_content = '\n'.join(lines)
+
+    response = make_response(md_content)
+    response.headers['Content-Type'] = 'text/markdown; charset=utf-8'
+    response.headers['Content-Disposition'] = \
+        f'attachment; filename=finance_report_{year}{m:02d}.md'
+    return response
+
+
 # ==================== 应用启动 ====================
 
 def init_db():

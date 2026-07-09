@@ -115,6 +115,15 @@
         <p class="section-desc">基于消费描述自动识别消费场景标签</p>
         <div class="tag-cloud" id="tagCloud"></div>
     </div>
+
+    <!-- 消费建议 -->
+    <div class="chart-card full-width">
+        <h3>💡 智能消费建议</h3>
+        <p class="section-desc">基于消费数据分析，提供个性化理财建议</p>
+        <div id="adviceContainer">
+            <p class="empty-hint">加载中...</p>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -393,6 +402,39 @@ function loadAll() {
     loadDistribution();
     loadTopRecords();
     loadTagAnalysis();
+    loadAdvice();
+}
+
+// ========== 消费建议 ==========
+function loadAdvice() {
+    fetch(`/api/analytics/advice?month=${currentMonth}`)
+        .then(r => r.json())
+        .then(data => {
+            const container = document.getElementById('adviceContainer');
+            if (data.advice.length === 0) {
+                container.innerHTML = '<p class="empty-hint" style="color:#64748b; padding:20px;">✅ 本月数据正常，暂无特别建议。继续保持良好的消费习惯！</p>';
+                return;
+            }
+            container.innerHTML = data.advice.map(a => {
+                const levelColors = {
+                    danger: { bg: '#FEF2F2', border: '#FECACA', text: '#991B1B', icon: '#DC2626' },
+                    warning: { bg: '#FFFBEB', border: '#FDE68A', text: '#92400E', icon: '#D97706' },
+                    success: { bg: '#F0FDF4', border: '#BBF7D0', text: '#166534', icon: '#16A34A' },
+                    info: { bg: '#EFF6FF', border: '#BFDBFE', text: '#1E40AF', icon: '#3B82F6' },
+                };
+                const c = levelColors[a.level] || levelColors.info;
+                return `
+                    <div style="display:flex; align-items:flex-start; gap:12px; padding:14px 16px; margin:8px 0;
+                                background:${c.bg}; border:1px solid ${c.border}; border-radius:10px;">
+                        <span style="font-size:24px;">${a.icon}</span>
+                        <div style="flex:1;">
+                            <div style="font-weight:700; font-size:14px; color:${c.text}; margin-bottom:4px;">${a.title}</div>
+                            <div style="font-size:13px; color:${c.text}; opacity:0.85; line-height:1.5;">${a.detail}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        });
 }
 
 loadAll();

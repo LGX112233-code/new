@@ -1796,3 +1796,24 @@ a:hover { color: var(--primary-dark); }
     .stats-cards { grid-template-columns: 1fr; }
     .page-header { flex-direction: column; gap: 12px; align-items: flex-start; }
 }
+
+/* ===== 消费建议样式 ===== */
+#adviceContainer .empty-hint {
+    text-align: center;
+    padding: 30px;
+    color: var(--text-secondary);
+}
+
+/* ===== 热力图样式 ===== */
+#heatmapGrid {
+    min-height: 200px;
+}
+
+/* ===== 图表提示文字 ===== */
+.chart-hint {
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    padding: 4px 10px;
+    border-radius: 12px;
+}

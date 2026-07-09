@@ -82,6 +82,29 @@
         <h3>📊 月度收支对比</h3>
         <canvas id="monthlyCompareChart" height="80"></canvas>
     </div>
+
+    <!-- 第四行：每日收支柱状图 -->
+    <div class="chart-card full-width">
+        <div class="chart-header">
+            <h3>📅 每日收支柱状图</h3>
+            <span class="chart-hint">当前选择月份</span>
+        </div>
+        <canvas id="dailyBarChart" height="80"></canvas>
+    </div>
+
+    <!-- 第五行：消费热力图 -->
+    <div class="chart-card full-width">
+        <div class="chart-header">
+            <h3>🔥 消费热力图</h3>
+            <div class="chart-type-toggle">
+                <button class="chart-type-btn active" data-type="date" onclick="switchHeatmapMode('date')">按日期</button>
+                <button class="chart-type-btn" data-type="weekday" onclick="switchHeatmapMode('weekday')">按星期</button>
+            </div>
+        </div>
+        <div id="heatmapContainer" style="overflow-x:auto;">
+            <div id="heatmapGrid" style="display:grid; gap:3px; padding:10px;"></div>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -92,7 +115,9 @@ let pieChart = null;
 let pieChartType = 'pie';
 let trendLineChart = null;
 let monthlyCompareChart = null;
+let dailyBarChart = null;
 let currentPieData = null;
+let heatmapMode = 'date';
 
 // 初始化月份选择器
 const now = new Date();
@@ -101,6 +126,8 @@ monthPicker.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
 monthPicker.addEventListener('change', () => {
     loadPieData();
     loadSummary();
+    loadDailyBars();
+    loadHeatmap();
 });
 
 // ==================== 颜色方案 ====================
@@ -376,5 +403,173 @@ fetch('/api/stats/trend_full')
 // ==================== 初始化 ====================
 loadSummary();
 loadPieData();
+loadDailyBars();
+loadHeatmap();
+
+// ==================== 每日收支柱状图 ====================
+function loadDailyBars() {
+    const month = monthPicker.value;
+    fetch(`/api/stats/daily_bars?month=${month}`)
+        .then(res => res.json())
+        .then(data => {
+            const ctx = document.getElementById('dailyBarChart').getContext('2d');
+            if (dailyBarChart) dailyBarChart.destroy();
+            dailyBarChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: data.days,
+                    datasets: [
+                        {
+                            label: '收入',
+                            data: data.income,
+                            backgroundColor: 'rgba(34, 197, 94, 0.6)',
+                            borderColor: '#22c55e',
+                            borderWidth: 1,
+                            borderRadius: 4,
+                            borderSkipped: false,
+                        },
+                        {
+                            label: '支出',
+                            data: data.expense,
+                            backgroundColor: 'rgba(239, 68, 68, 0.6)',
+                            borderColor: '#ef4444',
+                            borderWidth: 1,
+                            borderRadius: 4,
+                            borderSkipped: false,
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                            labels: { padding: 20, usePointStyle: true, pointStyleWidth: 8 }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => ` ${ctx.dataset.label}: ¥${ctx.parsed.y.toFixed(2)}`
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: { callback: v => '¥' + v },
+                            grid: { color: 'rgba(0,0,0,0.05)' }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { maxRotation: 45, font: { size: 10 } }
+                        }
+                    }
+                }
+            });
+        });
+}
+
+// ==================== 消费热力图 ====================
+function loadHeatmap() {
+    const month = monthPicker.value;
+    fetch(`/api/stats/heatmap?month=${month}&mode=${heatmapMode}`)
+        .then(res => res.json())
+        .then(data => {
+            renderHeatmap(data);
+        });
+}
+
+function switchHeatmapMode(mode) {
+    heatmapMode = mode;
+    document.querySelectorAll('#heatmapContainer .chart-type-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.type === mode);
+    });
+    loadHeatmap();
+}
+
+function getHeatColor(value, maxValue) {
+    if (value === 0) return '#f1f5f9';
+    const ratio = Math.min(value / (maxValue || 1), 1);
+    if (ratio < 0.2) return '#dbeafe';
+    if (ratio < 0.4) return '#93c5fd';
+    if (ratio < 0.6) return '#fbbf24';
+    if (ratio < 0.8) return '#f97316';
+    return '#ef4444';
+}
+
+function renderHeatmap(data) {
+    const container = document.getElementById('heatmapGrid');
+    container.innerHTML = '';
+
+    if (data.mode === 'weekday') {
+        // 按星期显示条形热力
+        const maxVal = Math.max(...data.data.map(d => d.total), 1);
+        const weekNames = data.data.map(d => d.day);
+        const weekTotals = data.data.map(d => d.total);
+        const weekCounts = data.data.map(d => d.count);
+
+        container.style.gridTemplateColumns = '1fr';
+        container.style.maxWidth = '600px';
+
+        weekNames.forEach((name, i) => {
+            const total = weekTotals[i];
+            const count = weekCounts[i];
+            const barWidth = maxVal > 0 ? (total / maxVal * 100) : 0;
+
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex; align-items:center; margin:2px 0;';
+            row.innerHTML = `
+                <span style="width:50px; font-size:12px; font-weight:600; color:#475569;">${name}</span>
+                <div style="flex:1; height:28px; background:#f1f5f9; border-radius:4px; overflow:hidden; position:relative;">
+                    <div style="height:100%; width:${barWidth}%; background:linear-gradient(90deg, #3b82f6, #ef4444); border-radius:4px; transition:width 0.3s;"></div>
+                </div>
+                <span style="width:100px; font-size:12px; color:#64748b; text-align:right; margin-left:8px;">¥${total.toFixed(0)} (${count}笔)</span>
+            `;
+            container.appendChild(row);
+        });
+    } else {
+        // 按日期网格热力图
+        const daysInMonth = data.days_in_month;
+        const firstWeekday = data.first_weekday;
+        const maxVal = Math.max(...data.data.map(d => d.total), 1);
+
+        container.style.gridTemplateColumns = 'repeat(7, 1fr)';
+        container.style.maxWidth = '100%';
+
+        // 星期标题
+        const weekNames = ['一', '二', '三', '四', '五', '六', '日'];
+        weekNames.forEach(name => {
+            const header = document.createElement('div');
+            header.style.cssText = 'text-align:center; font-size:11px; font-weight:600; color:#94a3b8; padding:4px 0;';
+            header.textContent = name;
+            container.appendChild(header);
+        });
+
+        // 空白填充（月初）
+        for (let i = 0; i < firstWeekday; i++) {
+            const empty = document.createElement('div');
+            container.appendChild(empty);
+        }
+
+        // 日期格子
+        data.data.forEach(d => {
+            const cell = document.createElement('div');
+            const color = getHeatColor(d.total, maxVal);
+            const textColor = d.total > maxVal * 0.6 ? '#fff' : '#1e293b';
+            cell.style.cssText = `
+                aspect-ratio:1; background:${color}; border-radius:6px;
+                display:flex; flex-direction:column; align-items:center; justify-content:center;
+                cursor:pointer; transition:transform 0.15s; min-width:40px;
+            `;
+            cell.innerHTML = `
+                <span style="font-size:13px; font-weight:700; color:${textColor};">${d.day}</span>
+                ${d.total > 0 ? `<span style="font-size:10px; color:${textColor}; opacity:0.8;">¥${d.total.toFixed(0)}</span>` : ''}
+            `;
+            cell.title = `${data.month.split('-')[0]}年${d.date}：¥${d.total.toFixed(2)}`;
+            cell.onmouseenter = function() { this.style.transform = 'scale(1.1)'; };
+            cell.onmouseleave = function() { this.style.transform = 'scale(1)'; };
+            container.appendChild(cell);
+        });
+    }
+}
 </script>
 {% endblock %}
