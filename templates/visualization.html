@@ -1,0 +1,380 @@
+{% extends "base.html" %}
+{% block title %}数据可视化 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="viz-page">
+    <div class="page-header">
+        <h1 class="page-title">📉 数据可视化</h1>
+        <div class="viz-controls">
+            <input type="month" id="monthPicker" class="form-input" style="width:180px;">
+        </div>
+    </div>
+
+    <!-- 概览卡片 -->
+    <div class="stats-cards" id="vizSummaryCards">
+        <div class="stat-card income-card">
+            <div class="stat-icon">📈</div>
+            <div class="stat-info">
+                <div class="stat-label">本月收入</div>
+                <div class="stat-value" id="vizIncome">¥ 0.00</div>
+            </div>
+        </div>
+        <div class="stat-card expense-card">
+            <div class="stat-icon">📉</div>
+            <div class="stat-info">
+                <div class="stat-label">本月支出</div>
+                <div class="stat-value" id="vizExpense">¥ 0.00</div>
+            </div>
+        </div>
+        <div class="stat-card balance-card">
+            <div class="stat-icon">💎</div>
+            <div class="stat-info">
+                <div class="stat-label">本月结余</div>
+                <div class="stat-value" id="vizBalance">¥ 0.00</div>
+            </div>
+        </div>
+        <div class="stat-card today-card">
+            <div class="stat-icon">🔢</div>
+            <div class="stat-info">
+                <div class="stat-label">分类数</div>
+                <div class="stat-value" id="vizCatCount">0</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 第一行：饼图 + 分类明细 -->
+    <div class="viz-row">
+        <div class="chart-card" style="flex:1; min-width:400px;">
+            <div class="chart-header">
+                <h3>🍩 消费占比饼图</h3>
+                <div class="chart-type-toggle">
+                    <button class="chart-type-btn active" data-type="pie" onclick="switchPieType('pie')">饼图</button>
+                    <button class="chart-type-btn" data-type="doughnut" onclick="switchPieType('doughnut')">环形图</button>
+                </div>
+            </div>
+            <div class="pie-chart-wrapper">
+                <canvas id="expensePieChart"></canvas>
+            </div>
+        </div>
+        <div class="chart-card" style="flex:1; min-width:350px;">
+            <h3>📋 分类明细</h3>
+            <div class="category-detail-list" id="categoryDetailList">
+                <p class="empty-hint">加载中...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 第二行：收支趋势折线图 -->
+    <div class="chart-card full-width">
+        <div class="chart-header">
+            <h3>📅 近12个月收支趋势</h3>
+            <div class="chart-legend-hint">
+                <span class="legend-dot income-dot"></span> 收入
+                <span class="legend-dot expense-dot"></span> 支出
+                <span class="legend-dot balance-dot"></span> 结余
+            </div>
+        </div>
+        <canvas id="trendLineChart" height="80"></canvas>
+    </div>
+
+    <!-- 第三行：月度收支对比 -->
+    <div class="chart-card full-width">
+        <h3>📊 月度收支对比</h3>
+        <canvas id="monthlyCompareChart" height="80"></canvas>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ==================== 全局状态 ====================
+let pieChart = null;
+let pieChartType = 'pie';
+let trendLineChart = null;
+let monthlyCompareChart = null;
+let currentPieData = null;
+
+// 初始化月份选择器
+const now = new Date();
+const monthPicker = document.getElementById('monthPicker');
+monthPicker.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+monthPicker.addEventListener('change', () => {
+    loadPieData();
+    loadSummary();
+});
+
+// ==================== 颜色方案 ====================
+const pieColors = [
+    '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4',
+    '#3b82f6', '#8b5cf6', '#ec4899', '#84cc16', '#14b8a6',
+    '#f43f5e', '#0ea5e9', '#a855f7', '#d946ef', '#10b981',
+];
+
+// ==================== 加载月度摘要 ====================
+function loadSummary() {
+    const month = monthPicker.value;
+    fetch(`/api/stats/summary?month=${month}`)
+        .then(res => res.json())
+        .then(data => {
+            document.getElementById('vizIncome').textContent = '¥ ' + data.total_income.toFixed(2);
+            document.getElementById('vizExpense').textContent = '¥ ' + data.total_expense.toFixed(2);
+            const balance = data.total_income - data.total_expense;
+            const balanceEl = document.getElementById('vizBalance');
+            balanceEl.textContent = '¥ ' + balance.toFixed(2);
+            balanceEl.className = 'stat-value ' + (balance >= 0 ? 'positive' : 'negative');
+            document.getElementById('vizCatCount').textContent = Object.keys(data.expense_by_category).length;
+        });
+}
+
+// ==================== 加载饼图数据 ====================
+function loadPieData() {
+    const month = monthPicker.value;
+    fetch(`/api/stats/expense_pie?month=${month}`)
+        .then(res => res.json())
+        .then(data => {
+            currentPieData = data;
+            renderPieChart(data);
+            renderCategoryDetail(data);
+        });
+}
+
+function renderPieChart(data) {
+    const ctx = document.getElementById('expensePieChart').getContext('2d');
+    if (pieChart) pieChart.destroy();
+
+    const names = data.categories.map(c => c.name);
+    const amounts = data.categories.map(c => c.amount);
+
+    pieChart = new Chart(ctx, {
+        type: pieChartType,
+        data: {
+            labels: names,
+            datasets: [{
+                data: amounts,
+                backgroundColor: pieColors.slice(0, names.length),
+                borderWidth: 2,
+                borderColor: '#fff',
+                hoverBorderWidth: 3,
+                hoverBorderColor: '#f0f0f0',
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: true,
+            plugins: {
+                legend: {
+                    position: 'bottom',
+                    labels: {
+                        padding: 14,
+                        usePointStyle: true,
+                        pointStyleWidth: 10,
+                        font: { size: 12 },
+                    }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: ctx => {
+                            const pct = currentPieData.categories[ctx.dataIndex].percentage;
+                            return ` ${ctx.label}: ¥${ctx.parsed.toFixed(2)} (${pct}%)`;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderCategoryDetail(data) {
+    const container = document.getElementById('categoryDetailList');
+    if (!data.categories.length) {
+        container.innerHTML = '<p class="empty-hint">本月暂无支出数据</p>';
+        return;
+    }
+
+    const maxAmount = data.categories[0].amount;
+    let html = '';
+    data.categories.forEach((cat, idx) => {
+        const barWidth = maxAmount > 0 ? (cat.amount / maxAmount * 100) : 0;
+        const color = pieColors[idx % pieColors.length];
+        html += `
+            <div class="category-detail-item">
+                <div class="cat-detail-header">
+                    <span class="cat-dot" style="background:${color}"></span>
+                    <span class="cat-name">${cat.name}</span>
+                    <span class="cat-amount">¥${cat.amount.toFixed(2)}</span>
+                    <span class="cat-pct">${cat.percentage}%</span>
+                </div>
+                <div class="cat-detail-bar-bg">
+                    <div class="cat-detail-bar-fill" style="width:${barWidth}%;background:${color}"></div>
+                </div>
+            </div>
+        `;
+    });
+    container.innerHTML = html;
+}
+
+function switchPieType(type) {
+    pieChartType = type;
+    document.querySelectorAll('.chart-type-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.type === type);
+    });
+    if (currentPieData) renderPieChart(currentPieData);
+}
+
+// ==================== 近12月收支趋势折线图 ====================
+fetch('/api/stats/trend_full')
+    .then(res => res.json())
+    .then(data => {
+        const ctx = document.getElementById('trendLineChart').getContext('2d');
+        trendLineChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: data.map(d => d.label),
+                datasets: [
+                    {
+                        label: '收入',
+                        data: data.map(d => d.income),
+                        borderColor: '#22c55e',
+                        backgroundColor: 'rgba(34, 197, 94, 0.1)',
+                        borderWidth: 2.5,
+                        tension: 0.35,
+                        fill: true,
+                        pointRadius: 5,
+                        pointBackgroundColor: '#22c55e',
+                        pointBorderColor: '#fff',
+                        pointBorderWidth: 2,
+                        pointHoverRadius: 7,
+                        order: 3,
+                    },
+                    {
+                        label: '支出',
+                        data: data.map(d => d.expense),
+                        borderColor: '#ef4444',
+                        backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                        borderWidth: 2.5,
+                        tension: 0.35,
+                        fill: true,
+                        pointRadius: 5,
+                        pointBackgroundColor: '#ef4444',
+                        pointBorderColor: '#fff',
+                        pointBorderWidth: 2,
+                        pointHoverRadius: 7,
+                        order: 2,
+                    },
+                    {
+                        label: '结余',
+                        data: data.map(d => d.balance),
+                        borderColor: '#6366f1',
+                        backgroundColor: 'rgba(99, 102, 241, 0.08)',
+                        borderWidth: 2.5,
+                        tension: 0.35,
+                        fill: true,
+                        pointRadius: 5,
+                        pointBackgroundColor: '#6366f1',
+                        pointBorderColor: '#fff',
+                        pointBorderWidth: 2,
+                        pointHoverRadius: 7,
+                        borderDash: [6, 3],
+                        order: 1,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                interaction: {
+                    mode: 'index',
+                    intersect: false,
+                },
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { padding: 20, usePointStyle: true, pointStyleWidth: 8 }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => {
+                                const label = ctx.dataset.label;
+                                const val = ctx.parsed.y;
+                                return ` ${label}: ¥${val.toFixed(2)}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => '¥' + (v >= 1000 ? (v/1000).toFixed(1) + 'k' : v) },
+                        grid: { color: 'rgba(0,0,0,0.05)' }
+                    },
+                    x: {
+                        grid: { display: false }
+                    }
+                }
+            }
+        });
+    });
+
+// ==================== 月度收支对比柱状图 ====================
+fetch('/api/stats/trend_full')
+    .then(res => res.json())
+    .then(data => {
+        const ctx = document.getElementById('monthlyCompareChart').getContext('2d');
+        monthlyCompareChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: data.map(d => d.label),
+                datasets: [
+                    {
+                        label: '收入',
+                        data: data.map(d => d.income),
+                        backgroundColor: 'rgba(34, 197, 94, 0.7)',
+                        borderColor: '#22c55e',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                        borderSkipped: false,
+                    },
+                    {
+                        label: '支出',
+                        data: data.map(d => d.expense),
+                        backgroundColor: 'rgba(239, 68, 68, 0.7)',
+                        borderColor: '#ef4444',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                        borderSkipped: false,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { padding: 20, usePointStyle: true, pointStyleWidth: 8 }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => {
+                                return ` ${ctx.dataset.label}: ¥${ctx.parsed.y.toFixed(2)}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => '¥' + (v >= 1000 ? (v/1000).toFixed(1) + 'k' : v) },
+                        grid: { color: 'rgba(0,0,0,0.05)' }
+                    },
+                    x: {
+                        grid: { display: false }
+                    }
+                }
+            }
+        });
+    });
+
+// ==================== 初始化 ====================
+loadSummary();
+loadPieData();
+</script>
+{% endblock %}

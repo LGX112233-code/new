@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}批量导入 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="import-page">
+    <h1 class="page-title">📥 批量导入账单</h1>
+
+    <div class="import-grid">
+        <!-- 文件上传区 -->
+        <div class="form-card">
+            <h2 class="section-title">📂 上传文件</h2>
+            <p class="section-desc">支持 CSV (.csv) 和 Excel (.xlsx/.xls) 格式</p>
+
+            <form method="POST" action="{{ url_for('import_records') }}" enctype="multipart/form-data">
+                <div class="upload-zone" id="upload-zone">
+                    <div class="upload-icon">📁</div>
+                    <p class="upload-text">拖拽文件到此处，或点击选择文件</p>
+                    <p class="upload-hint">支持 .csv、.xlsx、.xls 格式</p>
+                    <input type="file" id="file-input" name="file" accept=".csv,.xlsx,.xls"
+                           class="file-input-hidden" required onchange="showFileName()">
+                    <div id="file-name" class="file-name"></div>
+                </div>
+
+                <div class="form-group" style="margin-top: 20px;">
+                    <label>类型识别方式</label>
+                    <select name="import_type" class="form-select">
+                        <option value="auto">🤖 智能识别（根据"类型"列自动判断）</option>
+                        <option value="all_expense">💸 全部作为支出</option>
+                        <option value="all_income">💰 全部作为收入</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="default_date">默认日期（当文件中没有日期列时使用）</label>
+                    <input type="date" id="default_date" name="default_date" class="form-select"
+                           value="{{ today.strftime('%Y-%m-%d') }}">
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-lg btn-block">
+                    🚀 开始导入
+                </button>
+            </form>
+        </div>
+
+        <!-- 格式说明 -->
+        <div class="form-card">
+            <h2 class="section-title">📋 文件格式说明</h2>
+
+            <div class="format-tabs">
+                <button class="format-tab active" onclick="switchFormat('csv')">CSV 格式</button>
+                <button class="format-tab" onclick="switchFormat('excel')">Excel 格式</button>
+            </div>
+
+            <div id="csv-format" class="format-content">
+                <h3>CSV 文件列名（中英文均可）</h3>
+                <table class="format-table">
+                    <thead>
+                        <tr><th>列名</th><th>必填</th><th>说明</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>date / 日期</td><td>否</td><td>格式：YYYY-MM-DD，不填则用默认日期</td></tr>
+                        <tr><td>type / 类型</td><td>否</td><td>收入/支出，不填则用下方选择的类型</td></tr>
+                        <tr><td>category / 分类</td><td>是</td><td>如：餐饮美食、交通出行、工资薪酬等</td></tr>
+                        <tr><td>amount / 金额</td><td>是</td><td>数字，如 35.5</td></tr>
+                        <tr><td>description / 备注</td><td>否</td><td>备注说明</td></tr>
+                    </tbody>
+                </table>
+
+                <h3 style="margin-top: 16px;">CSV 示例内容</h3>
+                <pre class="code-block">日期,类型,分类,金额,备注
+2026-07-01,支出,餐饮美食,35,午餐外卖
+2026-07-02,支出,交通出行,200,地铁充值
+2026-07-03,收入,工资薪酬,15000,7月工资
+2026-07-04,支出,购物消费,599,蓝牙耳机</pre>
+            </div>
+
+            <div id="excel-format" class="format-content" style="display:none;">
+                <h3>Excel 文件格式</h3>
+                <p>与 CSV 格式相同，第一行为表头，列名支持中文或英文。</p>
+                <p>仅读取第一个工作表（Sheet）。</p>
+            </div>
+
+            <div class="download-section" style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border);">
+                <h3>📥 下载模板文件</h3>
+                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                    <a href="data:text/csv;charset=utf-8-sig,%E6%97%A5%E6%9C%9F%2C%E7%B1%BB%E5%9E%8B%2C%E5%88%86%E7%B1%BB%2C%E9%87%91%E9%A2%9D%2C%E5%A4%87%E6%B3%A8%0A2026-07-01%2C%E6%94%AF%E5%87%BA%2C%E9%A4%90%E9%A5%AE%E7%BE%8E%E9%A3%9F%2C35%2C%E5%8D%88%E9%A4%90%E5%A4%96%E5%8D%96%0A2026-07-02%2C%E6%94%AF%E5%87%BA%2C%E4%BA%A4%E9%80%9A%E5%87%BA%E8%A1%8C%2C200%2C%E5%9C%B0%E9%93%81%E5%85%85%E5%80%BC%0A2026-07-03%2C%E6%94%B6%E5%85%A5%2C%E5%B7%A5%E8%B5%84%E8%96%AA%E9%85%AC%2C15000%2C7%E6%9C%88%E5%B7%A5%E8%B5%84"
+                       download="账单导入模板.csv" class="btn btn-outline btn-sm">📄 下载 CSV 模板</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 最近导入记录 -->
+    <div class="form-card" style="margin-top: 16px;">
+        <h2 class="section-title">📊 导入说明</h2>
+        <div class="import-tips">
+            <div class="tip-item">✅ <strong>支持的列名</strong>：日期/date、类型/type、分类/category、金额/amount、备注/description</div>
+            <div class="tip-item">✅ <strong>日期格式</strong>：2026-07-01、2026/07/01、2026.07.01 均可</div>
+            <div class="tip-item">✅ <strong>类型识别</strong>：包含"收入"或"income"即识别为收入，其余为支出</div>
+            <div class="tip-item">✅ <strong>分类</strong>：需与系统预设分类一致，否则无法正常统计</div>
+            <div class="tip-item">⚠️ <strong>注意</strong>：重复导入同一文件会产生重复记录，请确认后导入</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// 上传区域交互
+const uploadZone = document.getElementById('upload-zone');
+const fileInput = document.getElementById('file-input');
+
+uploadZone.addEventListener('click', () => fileInput.click());
+uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    uploadZone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) {
+        fileInput.files = e.dataTransfer.files;
+        showFileName();
+    }
+});
+
+function showFileName() {
+    const file = fileInput.files[0];
+    if (file) {
+        document.getElementById('file-name').textContent = '已选择: ' + file.name;
+        document.getElementById('file-name').style.display = 'block';
+    }
+}
+
+function switchFormat(type) {
+    document.querySelectorAll('.format-tab').forEach(t => t.classList.remove('active'));
+    event.target.classList.add('active');
+    document.getElementById('csv-format').style.display = type === 'csv' ? '' : 'none';
+    document.getElementById('excel-format').style.display = type === 'excel' ? '' : 'none';
+}
+</script>
+{% endblock %}

@@ -1,0 +1,288 @@
+{% extends "base.html" %}
+{% block title %}收支录入 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="entry-page">
+    <h1 class="page-title">📝 收支录入</h1>
+
+    <div class="entry-grid">
+        <!-- 左侧：快捷记账表单 -->
+        <div class="entry-main">
+            <div class="form-card">
+                <h2 class="section-title">⚡ 快捷记账</h2>
+                <form method="POST" action="{{ url_for('record_entry') }}" class="record-form">
+                    <input type="hidden" name="action" value="single">
+
+                    <div class="form-row">
+                        <div class="form-group" style="flex:1;">
+                            <label>收支类型</label>
+                            <div class="radio-group">
+                                <label class="radio-label">
+                                    <input type="radio" name="type" value="expense" checked onchange="toggleCategories()">
+                                    <span class="radio-text expense-radio">💸 支出</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="type" value="income" onchange="toggleCategories()">
+                                    <span class="radio-text income-radio">💰 收入</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="form-group" style="flex:1;">
+                            <label for="amount">金额 (¥)</label>
+                            <input type="number" id="amount" name="amount" step="0.01" min="0.01"
+                                   placeholder="0.00" class="form-input input-lg" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group" style="flex:1;">
+                            <label for="category">分类</label>
+                            <select id="category" name="category" class="form-select" required>
+                                <option value="">选择分类</option>
+                                <optgroup label="支出" id="expense-categories">
+                                    {% for c in expense_categories %}
+                                    <option value="{{ c }}">{{ c }}</option>
+                                    {% endfor %}
+                                </optgroup>
+                                <optgroup label="收入" id="income-categories" style="display:none;">
+                                    {% for c in income_categories %}
+                                    <option value="{{ c }}">{{ c }}</option>
+                                    {% endfor %}
+                                </optgroup>
+                            </select>
+                        </div>
+                        <div class="form-group" style="flex:1;">
+                            <label for="date">日期</label>
+                            <input type="date" id="date" name="date" class="form-select"
+                                   value="{{ today.strftime('%Y-%m-%d') }}" required>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="description">备注（可选）</label>
+                        <div class="desc-input-group">
+                            <input type="text" id="description" name="description"
+                                   placeholder="例如：午餐外卖、地铁充值..." class="form-input"
+                                   list="desc-suggestions">
+                            <datalist id="desc-suggestions">
+                                <option value="午餐">
+                                <option value="晚餐">
+                                <option value="外卖">
+                                <option value="地铁">
+                                <option value="打车">
+                                <option value="超市购物">
+                                <option value="话费充值">
+                                <option value="咖啡奶茶">
+                            </datalist>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg">✅ 保存记录</button>
+                        <button type="reset" class="btn btn-outline btn-lg">🔄 重置</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 批量模板执行 -->
+            <div class="form-card" style="margin-top: 16px;">
+                <div class="section-header">
+                    <h2 class="section-title">🚀 一键生成</h2>
+                </div>
+                <p class="section-desc">根据启用的周期模板，自动生成本周期应记账的记录</p>
+                <form method="POST" action="{{ url_for('record_entry') }}">
+                    <input type="hidden" name="action" value="template_generate">
+                    <button type="submit" class="btn btn-primary">
+                        🔄 根据模板批量生成
+                    </button>
+                    <span class="hint-text">（仅生成当前周期尚未生成的记录）</span>
+                </form>
+            </div>
+        </div>
+
+        <!-- 右侧：模板管理 -->
+        <div class="entry-sidebar">
+            <div class="form-card">
+                <div class="section-header">
+                    <h2 class="section-title">📋 周期模板</h2>
+                    <button class="btn btn-sm btn-primary" onclick="showTemplateForm()">+ 新建</button>
+                </div>
+                <p class="section-desc">设置固定收支模板，自动周期记账</p>
+
+                <!-- 新建模板表单（默认隐藏） -->
+                <div id="template-form" class="template-form-hidden">
+                    <form method="POST" action="{{ url_for('add_template') }}">
+                        <div class="form-group">
+                            <label>模板名称</label>
+                            <input type="text" name="name" placeholder="例如：每月房租" class="form-input" required>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group" style="flex:1;">
+                                <label>类型</label>
+                                <select name="type" class="form-select" required onchange="toggleTplCategories()" id="tpl-type">
+                                    <option value="expense">💸 支出</option>
+                                    <option value="income">💰 收入</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="flex:1;">
+                                <label>金额</label>
+                                <input type="number" name="amount" step="0.01" min="0.01" class="form-input" required>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>分类</label>
+                            <select name="category" class="form-select" required>
+                                <optgroup label="支出" id="tpl-expense-cats">
+                                    {% for c in expense_categories %}
+                                    <option value="{{ c }}">{{ c }}</option>
+                                    {% endfor %}
+                                </optgroup>
+                                <optgroup label="收入" id="tpl-income-cats" style="display:none;">
+                                    {% for c in income_categories %}
+                                    <option value="{{ c }}">{{ c }}</option>
+                                    {% endfor %}
+                                </optgroup>
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group" style="flex:1;">
+                                <label>周期</label>
+                                <select name="cycle" class="form-select" id="cycle-select" onchange="toggleCycleDay()">
+                                    <option value="monthly">每月</option>
+                                    <option value="weekly">每周</option>
+                                    <option value="daily">每天</option>
+                                    <option value="yearly">每年</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="flex:1;" id="cycle-day-group">
+                                <label id="cycle-day-label">每月几号</label>
+                                <select name="cycle_day" class="form-select" id="cycle-day-select">
+                                    {% for d in range(1, 29) %}
+                                    <option value="{{ d }}">{{ d }}号</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>备注（可选）</label>
+                            <input type="text" name="description" class="form-input" placeholder="备注说明">
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">💾 保存模板</button>
+                            <button type="button" class="btn btn-outline" onclick="hideTemplateForm()">取消</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- 模板列表 -->
+                {% if templates %}
+                <div class="template-list">
+                    {% for tpl in templates %}
+                    <div class="template-item {{ 'inactive' if not tpl.is_active }}">
+                        <div class="template-header">
+                            <span class="template-name">{{ tpl.name }}</span>
+                            <span class="badge {{ 'badge-income' if tpl.type == 'income' else 'badge-expense' }}">
+                                {{ '收入' if tpl.type == 'income' else '支出' }}
+                            </span>
+                        </div>
+                        <div class="template-info">
+                            <span>{{ tpl.category }}</span>
+                            <span class="template-amount {{ 'income' if tpl.type == 'income' else 'expense' }}">
+                                {{ '+' if tpl.type == 'income' else '-' }}¥{{ "%.2f"|format(tpl.amount) }}
+                            </span>
+                        </div>
+                        <div class="template-meta">
+                            <span class="cycle-badge">
+                                {% if tpl.cycle == 'daily' %}📅 每天
+                                {% elif tpl.cycle == 'weekly' %}📅 每周{% if tpl.cycle_day == 0 %}一{% elif tpl.cycle_day == 1 %}二{% elif tpl.cycle_day == 2 %}三{% elif tpl.cycle_day == 3 %}四{% elif tpl.cycle_day == 4 %}五{% elif tpl.cycle_day == 5 %}六{% else %}日{% endif %}
+                                {% elif tpl.cycle == 'monthly' %}📅 每月{{ tpl.cycle_day }}号
+                                {% else %}📅 每年{% endif %}
+                            </span>
+                            {% if tpl.description %}<span class="tpl-desc">{{ tpl.description }}</span>{% endif %}
+                        </div>
+                        <div class="template-actions">
+                            <form method="POST" action="{{ url_for('execute_template', template_id=tpl.id) }}" style="display:inline;">
+                                <button type="submit" class="btn btn-sm btn-primary" title="手动执行">▶ 执行</button>
+                            </form>
+                            <form method="POST" action="{{ url_for('toggle_template', template_id=tpl.id) }}" style="display:inline;">
+                                <button type="submit" class="btn btn-sm {{ 'btn-outline' if tpl.is_active else 'btn-outline' }}">
+                                    {{ '⏸ 停用' if tpl.is_active else '▶ 启用' }}
+                                </button>
+                            </form>
+                            <form method="POST" action="{{ url_for('delete_template', template_id=tpl.id) }}"
+                                  style="display:inline;" onsubmit="return confirm('确认删除模板 "{{ tpl.name }}"？');">
+                                <button type="submit" class="btn btn-sm btn-danger">🗑</button>
+                            </form>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="empty-hint">
+                    <p>📭 暂无模板</p>
+                    <p class="small">点击"新建"创建周期收支模板</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// 快捷表单 - 类型切换
+function toggleCategories() {
+    const type = document.querySelector('input[name="type"]:checked').value;
+    document.getElementById('expense-categories').style.display = type === 'expense' ? '' : 'none';
+    document.getElementById('income-categories').style.display = type === 'income' ? '' : 'none';
+    document.getElementById('category').value = '';
+}
+
+// 模板表单 - 显示/隐藏
+function showTemplateForm() {
+    document.getElementById('template-form').classList.add('show');
+}
+function hideTemplateForm() {
+    document.getElementById('template-form').classList.remove('show');
+}
+
+// 模板表单 - 类型切换
+function toggleTplCategories() {
+    const type = document.getElementById('tpl-type').value;
+    document.getElementById('tpl-expense-cats').style.display = type === 'expense' ? '' : 'none';
+    document.getElementById('tpl-income-cats').style.display = type === 'income' ? '' : 'none';
+}
+
+// 周期切换 - 更新日期选项
+function toggleCycleDay() {
+    const cycle = document.getElementById('cycle-select').value;
+    const dayGroup = document.getElementById('cycle-day-group');
+    const dayLabel = document.getElementById('cycle-day-label');
+    const daySelect = document.getElementById('cycle-day-select');
+
+    if (cycle === 'daily') {
+        dayGroup.style.display = 'none';
+    } else {
+        dayGroup.style.display = '';
+        daySelect.innerHTML = '';
+        if (cycle === 'weekly') {
+            dayLabel.textContent = '每周周几';
+            ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].forEach((d, i) => {
+                daySelect.innerHTML += `<option value="${i}">${d}</option>`;
+            });
+        } else if (cycle === 'monthly') {
+            dayLabel.textContent = '每月几号';
+            for (let d = 1; d <= 28; d++) {
+                daySelect.innerHTML += `<option value="${d}">${d}号</option>`;
+            }
+        } else {
+            dayLabel.textContent = '每年几月';
+            for (let m = 1; m <= 12; m++) {
+                daySelect.innerHTML += `<option value="${m}">${m}月</option>`;
+            }
+        }
+    }
+}
+</script>
+{% endblock %}

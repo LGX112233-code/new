@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}预算管理 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="budget-page">
+    <div class="page-header">
+        <h1 class="page-title">🎯 预算管理</h1>
+        <div class="header-actions">
+            <button class="btn btn-outline btn-sm" onclick="copyFromLastMonth()">📋 从上月复制</button>
+            <div class="month-nav">
+                <button class="btn btn-sm btn-outline" onclick="changeMonth(-1)">◀</button>
+                <span class="month-display" id="monthDisplay">{{ year }}年{{ month }}月</span>
+                <button class="btn btn-sm btn-outline" onclick="changeMonth(1)">▶</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 预算配置 -->
+    <div class="budget-layout">
+        <div class="budget-config-card card">
+            <h3>⚙️ 预算配置</h3>
+
+            <div class="form-group">
+                <label>月度总预算</label>
+                <div class="input-with-icon">
+                    <span class="input-icon">¥</span>
+                    <input type="number" id="totalBudget" class="form-input input-lg"
+                           value="{{ budget.total_budget if budget else '' }}"
+                           placeholder="0 表示不限制总预算" step="0.01" min="0">
+                </div>
+                <span class="hint-text">设为0则不限制总预算，仅按分类控制</span>
+            </div>
+
+            <div class="form-group">
+                <label>预警阈值</label>
+                <div class="threshold-row">
+                    <input type="range" id="alertThreshold" min="50" max="100" step="5"
+                           value="{{ budget.alert_threshold if budget else 80 }}" class="threshold-slider">
+                    <span class="threshold-value" id="thresholdLabel">
+                        {{ budget.alert_threshold if budget else 80 }}%
+                    </span>
+                </div>
+                <span class="hint-text">当月支出达到预算的此百分比时触发预警</span>
+            </div>
+
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="alertEnabled"
+                           {{ 'checked' if not budget or budget.alert_enabled else '' }}>
+                    <span>启用预算预警提醒</span>
+                </label>
+            </div>
+        </div>
+
+        <div class="budget-categories-card card">
+            <h3>📂 分类预算</h3>
+            <p class="section-desc">为各支出分类设置月度预算上限</p>
+
+            <div class="category-budget-list" id="categoryBudgets">
+                {% for cat in expense_categories %}
+                <div class="category-budget-item">
+                    <div class="cat-budget-info">
+                        <span class="cat-budget-name">{{ cat }}</span>
+                        {% if status and status.category_status %}
+                            {% for cs in status.category_status %}
+                                {% if cs.category == cat %}
+                                <span class="cat-budget-status {{ 'over' if cs.status == 'over' else 'warning' if cs.status == 'warning' else 'normal' }}">
+                                    {% if cs.status == 'over' %}🔴 已超{% elif cs.status == 'warning' %}🟡 {{ cs.percentage }}%{% else %}✅ 正常{% endif %}
+                                </span>
+                                {% endif %}
+                            {% endfor %}
+                        {% endif %}
+                    </div>
+                    <div class="cat-budget-input-row">
+                        <span class="input-icon small">¥</span>
+                        <input type="number" class="form-input cat-budget-input"
+                               data-category="{{ cat }}"
+                               value="{{ cat_budgets.get(cat, '') }}"
+                               placeholder="不限制" step="0.01" min="0">
+                    </div>
+                    {% if status and status.category_status %}
+                        {% for cs in status.category_status %}
+                            {% if cs.category == cat and cs.budget > 0 %}
+                            <div class="mini-progress">
+                                <div class="mini-progress-bar" style="width:{{ [cs.percentage, 100]|min }}%"></div>
+                            </div>
+                            {% endif %}
+                        {% endfor %}
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary btn-lg" onclick="saveBudget()">💾 保存预算配置</button>
+    </div>
+
+    <!-- 预算执行情况 -->
+    {% if status %}
+    <div class="budget-status-section" style="margin-top: 24px;">
+        <h2 class="section-title">📊 本月预算执行情况</h2>
+
+        <!-- 总预算概览 -->
+        <div class="status-overview">
+            <div class="status-card {{ 'status-over' if status.total_status.status == 'over' else 'status-warn' if status.total_status.status == 'warning' else 'status-ok' }}">
+                <div class="status-label">总预算</div>
+                <div class="status-big-value">¥{{ "%.0f"|format(status.total_status.total_spent) }} / ¥{{ "%.0f"|format(status.total_status.total_budget) }}</div>
+                <div class="status-pct">{{ status.total_status.percentage }}%</div>
+                <div class="budget-bar-bg large">
+                    <div class="budget-bar-fill {{ 'budget-bar-over' if status.total_status.status == 'over' else 'budget-bar-warning' if status.total_status.status == 'warning' else 'budget-bar-normal' }}"
+                         style="width:{{ [status.total_status.percentage, 100]|min }}%"></div>
+                </div>
+                <div class="status-remaining">
+                    {% if status.total_status.remaining >= 0 %}
+                        剩余: ¥{{ "%.0f"|format(status.total_status.remaining) }}
+                    {% else %}
+                        超支: ¥{{ "%.0f"|format(-status.total_status.remaining) }}
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="status-card">
+                <div class="status-label">分类预算概况</div>
+                <div class="status-summary-grid">
+                    <div class="summary-item">
+                        <span class="summary-num over">{{ status.over_count }}</span>
+                        <span class="summary-label">已超支</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="summary-num warning">{{ status.warning_count }}</span>
+                        <span class="summary-label">预警中</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="summary-num normal">{{ status.category_status|length - status.over_count - status.warning_count }}</span>
+                        <span class="summary-label">正常</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 分类预算详情 -->
+        <div class="card" style="margin-top: 16px;">
+            <h3>📋 分类预算执行明细</h3>
+            <div class="table-wrapper">
+                <table class="breakdown-table">
+                    <thead>
+                        <tr>
+                            <th>分类</th>
+                            <th>预算</th>
+                            <th>已支出</th>
+                            <th>剩余</th>
+                            <th>使用率</th>
+                            <th>状态</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for cs in status.category_status %}
+                        <tr class="budget-row-{{ cs.status }}">
+                            <td><strong>{{ cs.category }}</strong></td>
+                            <td>¥{{ "%.0f"|format(cs.budget) }}</td>
+                            <td class="amount-cell expense">¥{{ "%.2f"|format(cs.spent) }}</td>
+                            <td class="{{ 'text-danger' if cs.remaining < 0 else 'text-success' }}">
+                                {{ '-' if cs.remaining < 0 else '' }}¥{{ "%.2f"|format(cs.remaining|abs) }}
+                            </td>
+                            <td>
+                                <div class="budget-bar-cell">
+                                    <div class="budget-bar-bg small">
+                                        <div class="budget-bar-fill {{ 'budget-bar-over' if cs.status == 'over' else 'budget-bar-warning' if cs.status == 'warning' else 'budget-bar-normal' }}"
+                                             style="width:{{ [cs.percentage, 100]|min }}%"></div>
+                                    </div>
+                                    <span class="budget-pct-text {{ 'text-danger' if cs.status == 'over' else '' }}">{{ cs.percentage }}%</span>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="status-badge {{ cs.status }}">
+                                    {{ '🔴 超支' if cs.status == 'over' else '🟡 预警' if cs.status == 'warning' else '✅ 正常' }}
+                                </span>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% else %}
+    <div class="empty-state" style="margin-top: 24px;">
+        <p>📭 本月尚未配置预算</p>
+        <p class="text-secondary">设置月度总预算和各分类预算上限，系统将自动监控并预警</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentYear = {{ year }};
+let currentMonth = {{ month }};
+
+function changeMonth(delta) {
+    currentMonth += delta;
+    if (currentMonth > 12) { currentMonth = 1; currentYear++; }
+    if (currentMonth < 1) { currentMonth = 12; currentYear--; }
+    window.location.href = `/budget?year=${currentYear}&month=${currentMonth}`;
+}
+
+// 阈值滑块
+const thresholdSlider = document.getElementById('alertThreshold');
+const thresholdLabel = document.getElementById('thresholdLabel');
+if (thresholdSlider) {
+    thresholdSlider.addEventListener('input', function() {
+        thresholdLabel.textContent = this.value + '%';
+    });
+}
+
+function saveBudget() {
+    const totalBudget = parseFloat(document.getElementById('totalBudget').value) || 0;
+    const alertThreshold = parseInt(document.getElementById('alertThreshold').value);
+    const alertEnabled = document.getElementById('alertEnabled').checked;
+
+    const categoryBudgets = {};
+    document.querySelectorAll('.cat-budget-input').forEach(input => {
+        const val = parseFloat(input.value);
+        if (val > 0) {
+            categoryBudgets[input.dataset.category] = val;
+        }
+    });
+
+    fetch('/api/budget/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            year: currentYear,
+            month: currentMonth,
+            total_budget: totalBudget,
+            category_budgets: categoryBudgets,
+            alert_enabled: alertEnabled,
+            alert_threshold: alertThreshold,
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            alert('✅ ' + data.message);
+            location.reload();
+        } else {
+            alert('❌ ' + data.message);
+        }
+    })
+    .catch(err => alert('保存失败: ' + err));
+}
+
+function copyFromLastMonth() {
+    fetch('/api/budget/copy_from', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ year: currentYear, month: currentMonth })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            alert('✅ ' + data.message);
+            location.reload();
+        } else {
+            alert('❌ ' + data.message);
+        }
+    })
+    .catch(err => alert('操作失败: ' + err));
+}
+</script>
+{% endblock %}

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}账单记录 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="records-page">
+    <div class="page-header">
+        <h1 class="page-title">📋 账单记录</h1>
+        <div class="header-actions">
+            <a href="{{ url_for('add_record') }}" class="btn btn-primary">➕ 记一笔</a>
+            <a href="{{ url_for('export_csv') }}" class="btn btn-outline">📥 导出CSV</a>
+        </div>
+    </div>
+
+    <!-- 筛选栏 -->
+    <form method="GET" action="{{ url_for('records') }}" class="filter-bar">
+        <select name="type" class="form-select">
+            <option value="">全部类型</option>
+            <option value="income" {{ 'selected' if type_filter == 'income' }}>收入</option>
+            <option value="expense" {{ 'selected' if type_filter == 'expense' }}>支出</option>
+        </select>
+        <select name="category" class="form-select">
+            <option value="">全部分类</option>
+            {% for c in expense_categories %}
+            <option value="{{ c }}" {{ 'selected' if category_filter == c }}>{{ c }}</option>
+            {% endfor %}
+            {% for c in income_categories %}
+            <option value="{{ c }}" {{ 'selected' if category_filter == c }}>{{ c }}</option>
+            {% endfor %}
+        </select>
+        <input type="month" name="month" value="{{ month }}" class="form-input" style="width:180px;">
+        <button type="submit" class="btn btn-primary">🔍 筛选</button>
+        <a href="{{ url_for('records') }}" class="btn btn-outline">重置</a>
+    </form>
+
+    <!-- 记录列表 -->
+    {% if records %}
+    <div class="record-table-wrapper">
+        <table class="record-table">
+            <thead>
+                <tr>
+                    <th>日期</th>
+                    <th>类型</th>
+                    <th>分类</th>
+                    <th>金额</th>
+                    <th>备注</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in records %}
+                <tr>
+                    <td>{{ r.date.strftime('%Y-%m-%d') }}</td>
+                    <td>
+                        <span class="badge {{ 'badge-income' if r.type == 'income' else 'badge-expense' }}">
+                            {{ '收入' if r.type == 'income' else '支出' }}
+                        </span>
+                    </td>
+                    <td>{{ r.category }}</td>
+                    <td class="amount-cell {{ 'expense' if r.type == 'expense' else 'income' }}">
+                        {{ '-' if r.type == 'expense' else '+' }}¥{{ "%.2f"|format(r.amount) }}
+                    </td>
+                    <td class="desc-cell">{{ r.description or '-' }}</td>
+                    <td class="action-cell">
+                        <a href="{{ url_for('edit_record', record_id=r.id) }}" class="btn btn-sm btn-outline">编辑</a>
+                        <form method="POST" action="{{ url_for('delete_record', record_id=r.id) }}"
+                              style="display:inline;" onsubmit="return confirm('确认删除此记录？');">
+                            <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- 分页 -->
+    {% if pagination.pages > 1 %}
+    <div class="pagination">
+        {% if pagination.has_prev %}
+        <a href="{{ url_for('records', page=pagination.prev_num, type=type_filter, category=category_filter, month=month) }}"
+           class="btn btn-outline">上一页</a>
+        {% endif %}
+        <span class="page-info">第 {{ pagination.page }} / {{ pagination.pages }} 页</span>
+        {% if pagination.has_next %}
+        <a href="{{ url_for('records', page=pagination.next_num, type=type_filter, category=category_filter, month=month) }}"
+           class="btn btn-outline">下一页</a>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% else %}
+    <div class="empty-state">
+        <p>📭 暂无记录</p>
+        <a href="{{ url_for('add_record') }}" class="btn btn-primary">开始记账</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

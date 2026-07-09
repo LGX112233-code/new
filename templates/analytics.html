@@ -1,0 +1,400 @@
+{% extends "base.html" %}
+{% block title %}分类分析 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="analytics-page">
+    <div class="page-header">
+        <h1 class="page-title">📈 收支分类分析</h1>
+        <div class="header-actions">
+            <input type="month" id="monthPicker" class="form-input" value="{{ current_month }}" style="width:auto;">
+        </div>
+    </div>
+
+    <!-- 综合摘要卡片 -->
+    <div class="stats-cards" id="summaryCards">
+        <div class="stat-card">
+            <div class="stat-icon">📊</div>
+            <div class="stat-info">
+                <div class="stat-label">日均支出</div>
+                <div class="stat-value" id="dailyAvg">¥ --</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon">🔥</div>
+            <div class="stat-info">
+                <div class="stat-label">最高消费日</div>
+                <div class="stat-value" id="peakDay">--</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon">🏷️</div>
+            <div class="stat-info">
+                <div class="stat-label">最高消费类别</div>
+                <div class="stat-value" id="topCat">--</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon">📅</div>
+            <div class="stat-info">
+                <div class="stat-label">消费活跃度</div>
+                <div class="stat-value" id="freqRate">--</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 切换：支出 / 收入 -->
+    <div class="tab-bar" id="typeTabs">
+        <button class="tab-btn active" data-type="expense">💸 支出分析</button>
+        <button class="tab-btn" data-type="income">💰 收入分析</button>
+    </div>
+
+    <!-- 分类详细拆解 + 饼图 -->
+    <div class="charts-grid" style="margin-top: 16px;">
+        <div class="chart-card">
+            <h3 id="breakdownTitle">📋 支出分类详细拆解</h3>
+            <div class="breakdown-table-wrapper">
+                <table class="breakdown-table" id="breakdownTable">
+                    <thead>
+                        <tr>
+                            <th>排名</th>
+                            <th>分类</th>
+                            <th>金额</th>
+                            <th>占比</th>
+                            <th>笔数</th>
+                            <th>平均</th>
+                            <th>最高</th>
+                            <th>最低</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="chart-card">
+            <h3>🍩 分类占比</h3>
+            <canvas id="breakdownPieChart"></canvas>
+        </div>
+    </div>
+
+    <!-- 月度环比 -->
+    <div class="chart-card full-width" style="margin-bottom: 16px;">
+        <h3>📊 月度环比变化</h3>
+        <div class="compare-wrapper">
+            <table class="compare-table" id="compareTable">
+                <thead>
+                    <tr>
+                        <th>分类</th>
+                        <th>本月</th>
+                        <th>上月</th>
+                        <th>变化额</th>
+                        <th>变化率</th>
+                        <th>趋势</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+            <div id="compareSummary" class="compare-summary"></div>
+        </div>
+    </div>
+
+    <!-- 两列布局：金额分布 + 排行榜 -->
+    <div class="charts-grid" style="margin-bottom: 16px;">
+        <div class="chart-card">
+            <h3>📊 消费金额区间分布</h3>
+            <canvas id="distChart"></canvas>
+        </div>
+        <div class="chart-card">
+            <h3>🏆 最大单笔排行</h3>
+            <div id="topRecords" class="top-records-list"></div>
+        </div>
+    </div>
+
+    <!-- 智能标签归类 -->
+    <div class="chart-card full-width">
+        <h3>🤖 智能标签归类</h3>
+        <p class="section-desc">基于消费描述自动识别消费场景标签</p>
+        <div class="tag-cloud" id="tagCloud"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ========== 全局状态 ==========
+let currentType = 'expense';
+let currentMonth = '{{ current_month }}';
+let breakdownPieChart = null;
+let distChart = null;
+
+// ========== 月份切换 ==========
+document.getElementById('monthPicker').addEventListener('change', function() {
+    currentMonth = this.value;
+    loadAll();
+});
+
+// ========== 类型切换 ==========
+document.getElementById('typeTabs').addEventListener('click', function(e) {
+    if (e.target.classList.contains('tab-btn')) {
+        document.querySelectorAll('#typeTabs .tab-btn').forEach(b => b.classList.remove('active'));
+        e.target.classList.add('active');
+        currentType = e.target.dataset.type;
+        document.getElementById('breakdownTitle').textContent =
+            currentType === 'expense' ? '📋 支出分类详细拆解' : '📋 收入分类详细拆解';
+        loadCategoryBreakdown();
+        loadMonthlyCompare();
+        loadTopRecords();
+        loadDistribution();
+    }
+});
+
+// ========== 综合摘要 ==========
+function loadSummary() {
+    fetch(`/api/analytics/summary_stats?month=${currentMonth}`)
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('dailyAvg').textContent = '¥ ' + data.daily_avg_expense.toFixed(2);
+            document.getElementById('peakDay').textContent =
+                data.peak_day ? `${data.peak_day}日 ¥${data.peak_day_amount.toFixed(2)}` : '--';
+            document.getElementById('topCat').textContent =
+                data.top_category ? `${data.top_category} ¥${data.top_category_amount.toFixed(2)}` : '--';
+            document.getElementById('freqRate').textContent = data.frequency_rate + '%';
+        });
+}
+
+// ========== 分类详细拆解 ==========
+function loadCategoryBreakdown() {
+    fetch(`/api/analytics/category_breakdown?month=${currentMonth}&type=${currentType}`)
+        .then(r => r.json())
+        .then(data => {
+            // 表格
+            const tbody = document.querySelector('#breakdownTable tbody');
+            tbody.innerHTML = '';
+            if (data.categories.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" class="empty-hint">暂无数据</td></tr>';
+            }
+            data.categories.forEach((cat, idx) => {
+                const barWidth = Math.max(cat.percentage, 2);
+                tbody.innerHTML += `
+                    <tr>
+                        <td><span class="rank-badge rank-${idx + 1}">#${idx + 1}</span></td>
+                        <td>
+                            <div class="cat-name-bar">
+                                <span>${cat.category}</span>
+                                <div class="mini-bar-bg">
+                                    <div class="mini-bar" style="width:${barWidth}%"></div>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="amount-cell ${currentType}">¥${cat.total.toFixed(2)}</td>
+                        <td><span class="pct-badge">${cat.percentage}%</span></td>
+                        <td>${cat.count}笔</td>
+                        <td>¥${cat.average.toFixed(2)}</td>
+                        <td>¥${cat.max.toFixed(2)}</td>
+                        <td>¥${cat.min.toFixed(2)}</td>
+                    </tr>`;
+            });
+
+            // 饼图
+            if (breakdownPieChart) breakdownPieChart.destroy();
+            const ctx = document.getElementById('breakdownPieChart').getContext('2d');
+            const colors = [
+                '#ef4444','#f97316','#eab308','#22c55e','#06b6d4',
+                '#3b82f6','#8b5cf6','#ec4899','#78716c','#84cc16',
+                '#14b8a6','#6366f1'
+            ];
+            breakdownPieChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: data.categories.map(c => c.category),
+                    datasets: [{
+                        data: data.categories.map(c => c.total),
+                        backgroundColor: colors.slice(0, data.categories.length),
+                        borderWidth: 2,
+                        borderColor: '#fff',
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: { padding: 14, usePointStyle: true, font: { size: 12 } }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => ` ${ctx.label}: ¥${ctx.parsed.toFixed(2)} (${data.categories[ctx.dataIndex].percentage}%)`
+                            }
+                        }
+                    }
+                }
+            });
+        });
+}
+
+// ========== 月度环比 ==========
+function loadMonthlyCompare() {
+    fetch(`/api/analytics/monthly_compare?month=${currentMonth}&type=${currentType}`)
+        .then(r => r.json())
+        .then(data => {
+            const tbody = document.querySelector('#compareTable tbody');
+            tbody.innerHTML = '';
+            data.categories.forEach(cat => {
+                const trendIcon = cat.change > 0 ? '📈' : cat.change < 0 ? '📉' : '➡️';
+                const changeClass = cat.change > 0 ? 'trend-up' : cat.change < 0 ? 'trend-down' : 'trend-flat';
+                tbody.innerHTML += `
+                    <tr>
+                        <td><strong>${cat.category}</strong></td>
+                        <td class="amount-cell ${currentType}">¥${cat.current.toFixed(2)}</td>
+                        <td>¥${cat.previous.toFixed(2)}</td>
+                        <td class="${changeClass}">${cat.change >= 0 ? '+' : ''}¥${cat.change.toFixed(2)}</td>
+                        <td class="${changeClass}">${cat.change_pct >= 0 ? '+' : ''}${cat.change_pct}%</td>
+                        <td>${trendIcon}</td>
+                    </tr>`;
+            });
+            // 汇总行
+            const totalIcon = data.total_change > 0 ? '📈' : data.total_change < 0 ? '📉' : '➡️';
+            const totalClass = data.total_change > 0 ? 'trend-up' : data.total_change < 0 ? 'trend-down' : 'trend-flat';
+            document.getElementById('compareSummary').innerHTML = `
+                <div class="summary-row">
+                    <span>合计</span>
+                    <span>本月: <strong>¥${data.current_total.toFixed(2)}</strong></span>
+                    <span>上月: ¥${data.previous_total.toFixed(2)}</span>
+                    <span class="${totalClass}">
+                        变化: ${data.total_change >= 0 ? '+' : ''}¥${data.total_change.toFixed(2)}
+                        (${data.total_change_pct >= 0 ? '+' : ''}${data.total_change_pct}%)
+                    </span>
+                    <span>${totalIcon}</span>
+                </div>`;
+        });
+}
+
+// ========== 金额区间分布 ==========
+function loadDistribution() {
+    fetch(`/api/analytics/distribution?month=${currentMonth}`)
+        .then(r => r.json())
+        .then(data => {
+            if (distChart) distChart.destroy();
+            const ctx = document.getElementById('distChart').getContext('2d');
+            distChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: data.distribution.map(d => d.label),
+                    datasets: [
+                        {
+                            label: '笔数',
+                            data: data.distribution.map(d => d.count),
+                            backgroundColor: 'rgba(99, 102, 241, 0.6)',
+                            borderColor: '#6366f1',
+                            borderWidth: 1,
+                            borderRadius: 6,
+                            yAxisID: 'y',
+                        },
+                        {
+                            label: '金额合计',
+                            data: data.distribution.map(d => d.total),
+                            backgroundColor: 'rgba(239, 68, 68, 0.5)',
+                            borderColor: '#ef4444',
+                            borderWidth: 1,
+                            borderRadius: 6,
+                            yAxisID: 'y1',
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: { position: 'bottom' },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => {
+                                    const d = data.distribution[ctx.dataIndex];
+                                    if (ctx.datasetIndex === 0) return `笔数: ${d.count} (${d.percentage}%)`;
+                                    return `金额: ¥${d.total.toFixed(2)}`;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            type: 'linear',
+                            position: 'left',
+                            title: { display: true, text: '笔数' },
+                            beginAtZero: true,
+                            ticks: { stepSize: 1 }
+                        },
+                        y1: {
+                            type: 'linear',
+                            position: 'right',
+                            title: { display: true, text: '金额(元)' },
+                            beginAtZero: true,
+                            grid: { drawOnChartArea: false },
+                            ticks: { callback: v => '¥' + v }
+                        }
+                    }
+                }
+            });
+        });
+}
+
+// ========== 排行榜 ==========
+function loadTopRecords() {
+    fetch(`/api/analytics/top_records?month=${currentMonth}&type=${currentType}&limit=10`)
+        .then(r => r.json())
+        .then(data => {
+            const container = document.getElementById('topRecords');
+            if (data.records.length === 0) {
+                container.innerHTML = '<p class="empty-hint">暂无数据</p>';
+                return;
+            }
+            container.innerHTML = data.records.map((r, idx) => `
+                <div class="top-record-item">
+                    <span class="rank-badge rank-${idx + 1}">#${idx + 1}</span>
+                    <span class="top-record-cat">${r.category}</span>
+                    <span class="top-record-desc">${r.description || '无备注'}</span>
+                    <span class="top-record-date">${r.date}</span>
+                    <span class="top-record-amount ${currentType}">¥${r.amount.toFixed(2)}</span>
+                </div>
+            `).join('');
+        });
+}
+
+// ========== 智能标签归类 ==========
+function loadTagAnalysis() {
+    fetch(`/api/analytics/tag_analysis?month=${currentMonth}`)
+        .then(r => r.json())
+        .then(data => {
+            const container = document.getElementById('tagCloud');
+            const allItems = [...data.tags, ...data.uncategorized];
+
+            // 找最大值用于字号缩放
+            const maxTotal = Math.max(...allItems.map(t => t.total), 1);
+
+            container.innerHTML = allItems.map(t => {
+                const size = 0.8 + (t.total / maxTotal) * 1.4; // 0.8em ~ 2.2em
+                const opacity = 0.4 + (t.total / maxTotal) * 0.6;
+                const isTag = data.tags.some(tag => tag.tag === t.tag);
+                return `
+                    <div class="tag-item ${isTag ? 'tag-smart' : 'tag-raw'}"
+                         style="font-size: ${size.toFixed(2)}em; opacity: ${opacity.toFixed(2)}">
+                        <div class="tag-name">${t.tag}</div>
+                        <div class="tag-amount">¥${t.total.toFixed(2)}</div>
+                        <div class="tag-pct">${t.percentage}%</div>
+                        <div class="tag-count">${t.count}笔</div>
+                    </div>`;
+            }).join('');
+        });
+}
+
+// ========== 初始化加载 ==========
+function loadAll() {
+    loadSummary();
+    loadCategoryBreakdown();
+    loadMonthlyCompare();
+    loadDistribution();
+    loadTopRecords();
+    loadTagAnalysis();
+}
+
+loadAll();
+</script>
+{% endblock %}

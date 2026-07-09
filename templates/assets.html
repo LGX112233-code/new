@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}资产台账 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="assets-page">
+    <div class="page-header">
+        <h1 class="page-title">💼 资产台账</h1>
+        <button class="btn btn-primary" onclick="showAssetModal()">➕ 添加资产</button>
+    </div>
+
+    <!-- 资产总览卡片 -->
+    <div class="stats-cards" style="margin-bottom:20px;">
+        <div class="stat-card income-card">
+            <div class="stat-icon">💰</div>
+            <div class="stat-info">
+                <div class="stat-label">总资产</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(total_assets) }}</div>
+            </div>
+        </div>
+        {% for atype in asset_types %}
+        {% set amt = type_summary.get(atype, 0) %}
+        {% if amt > 0 %}
+        <div class="stat-card" style="border-left: 3px solid var(--primary);">
+            <div class="stat-icon">{{ 
+                '💵' if atype == '现金' else 
+                '🏦' if atype == '储蓄卡' else 
+                '💳' if atype == '信用卡' else 
+                '📈' if atype == '投资理财' else 
+                '🏠' if atype == '房产' else 
+                '🚗' if atype == '车辆' else 
+                '📱' if atype == '电子设备' else '📦'
+            }}</div>
+            <div class="stat-info">
+                <div class="stat-label">{{ atype }}</div>
+                <div class="stat-value" style="font-size:1.1rem;">¥ {{ "%.2f"|format(amt) }}</div>
+            </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+    </div>
+
+    <!-- 资产列表 -->
+    <div class="asset-table-wrapper">
+        {% if assets %}
+        <table class="record-table">
+            <thead>
+                <tr>
+                    <th>资产名称</th>
+                    <th>类型</th>
+                    <th>金额/估值</th>
+                    <th>备注</th>
+                    <th>更新时间</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in assets %}
+                <tr>
+                    <td><strong>{{ a.name }}</strong></td>
+                    <td>
+                        <span class="asset-type-tag asset-type-{{ a.asset_type }}">
+                            {{ a.asset_type }}
+                        </span>
+                    </td>
+                    <td class="amount-cell income">¥ {{ "%.2f"|format(a.amount) }}</td>
+                    <td class="desc-cell">{{ a.note or '-' }}</td>
+                    <td>{{ a.updated_at }}</td>
+                    <td class="action-cell">
+                        <button class="btn btn-sm btn-outline"
+                            onclick='editAsset({{ a.to_dict()|tojson }})'>编辑</button>
+                        <button class="btn btn-sm btn-danger"
+                            onclick="deleteAsset({{ a.id }}, '{{ a.name }}')">删除</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty-state">
+            <p>📦 暂无资产记录</p>
+            <button class="btn btn-primary" onclick="showAssetModal()">添加第一笔资产</button>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- 资产弹窗 -->
+<div class="modal-overlay" id="assetModal" style="display:none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="modalTitle">添加资产</h3>
+            <button class="modal-close" onclick="closeAssetModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="assetId">
+            <div class="form-group">
+                <label class="form-label">资产名称 <span class="required">*</span></label>
+                <input type="text" id="assetName" class="form-input" placeholder="如：工商银行储蓄卡">
+            </div>
+            <div class="form-group">
+                <label class="form-label">资产类型 <span class="required">*</span></label>
+                <select id="assetType" class="form-select">
+                    {% for at in asset_types %}
+                    <option value="{{ at }}">{{ at }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">金额/估值 <span class="required">*</span></label>
+                <input type="number" id="assetAmount" class="form-input" placeholder="0.00" step="0.01" min="0">
+            </div>
+            <div class="form-group">
+                <label class="form-label">备注</label>
+                <input type="text" id="assetNote" class="form-input" placeholder="可选备注">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeAssetModal()">取消</button>
+            <button class="btn btn-primary" onclick="saveAsset()">保存</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function showAssetModal() {
+    document.getElementById('modalTitle').textContent = '添加资产';
+    document.getElementById('assetId').value = '';
+    document.getElementById('assetName').value = '';
+    document.getElementById('assetType').value = '现金';
+    document.getElementById('assetAmount').value = '';
+    document.getElementById('assetNote').value = '';
+    document.getElementById('assetModal').style.display = 'flex';
+}
+
+function closeAssetModal() {
+    document.getElementById('assetModal').style.display = 'none';
+}
+
+function editAsset(asset) {
+    document.getElementById('modalTitle').textContent = '编辑资产';
+    document.getElementById('assetId').value = asset.id;
+    document.getElementById('assetName').value = asset.name;
+    document.getElementById('assetType').value = asset.asset_type;
+    document.getElementById('assetAmount').value = asset.amount;
+    document.getElementById('assetNote').value = asset.note || '';
+    document.getElementById('assetModal').style.display = 'flex';
+}
+
+function saveAsset() {
+    const id = document.getElementById('assetId').value;
+    const name = document.getElementById('assetName').value.trim();
+    const asset_type = document.getElementById('assetType').value;
+    const amount = document.getElementById('assetAmount').value;
+    const note = document.getElementById('assetNote').value.trim();
+
+    if (!name) { alert('请输入资产名称'); return; }
+    if (!amount || parseFloat(amount) < 0) { alert('请输入有效金额'); return; }
+
+    const url = id ? `/api/asset/${id}/update` : '/api/asset/add';
+    fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, asset_type, amount: parseFloat(amount), note }),
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            location.reload();
+        } else {
+            alert(data.error || '操作失败');
+        }
+    });
+}
+
+function deleteAsset(id, name) {
+    if (!confirm(`确认删除资产「${name}」？此操作不可撤销。`)) return;
+    fetch(`/api/asset/${id}/delete`, { method: 'POST' })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) location.reload();
+            else alert(data.error || '删除失败');
+        });
+}
+
+// 点击遮罩关闭
+document.getElementById('assetModal').addEventListener('click', function(e) {
+    if (e.target === this) closeAssetModal();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}个人财务记账系统{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    {% block head %}{% endblock %}
+</head>
+<body>
+    {% if session.user_id %}
+    <nav class="navbar">
+        <div class="nav-container">
+            <a href="{{ url_for('dashboard') }}" class="nav-brand">💰 财务记账</a>
+            <div class="nav-links">
+                <a href="{{ url_for('dashboard') }}" class="nav-link">📊 看板</a>
+                <a href="{{ url_for('record_entry') }}" class="nav-link">📝 录入</a>
+                <a href="{{ url_for('records') }}" class="nav-link">📋 账单</a>
+                <a href="{{ url_for('import_records') }}" class="nav-link">📥 导入</a>
+                <a href="{{ url_for('analytics') }}" class="nav-link">📈 分析</a>
+                <a href="{{ url_for('budget_page') }}" class="nav-link">🎯 预算</a>
+                <a href="{{ url_for('visualization') }}" class="nav-link">📉 可视化</a>
+                <a href="{{ url_for('assets') }}" class="nav-link">💼 资产</a>
+                <a href="{{ url_for('search_page') }}" class="nav-link">🔍 检索</a>
+            </div>
+            <div class="nav-user">
+                <span class="nav-username">👤 {{ session.username }}</span>
+                <a href="{{ url_for('logout') }}" class="btn btn-sm btn-outline">退出</a>
+            </div>
+        </div>
+    </nav>
+    {% endif %}
+
+    <main class="main-container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages">
+            {% for category, message in messages %}
+            <div class="flash flash-{{ category }}">{{ message }}</div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    {% block scripts %}{% endblock %}
+</body>
+</html>

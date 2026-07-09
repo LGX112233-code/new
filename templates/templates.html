@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}模板管理 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="templates-page">
+    <div class="page-header">
+        <h1 class="page-title">📋 周期模板管理</h1>
+        <a href="{{ url_for('record_entry') }}" class="btn btn-primary">➕ 新建模板</a>
+    </div>
+
+    {% if templates %}
+    <div class="template-grid">
+        {% for tpl in templates %}
+        <div class="template-card {{ 'inactive' if not tpl.is_active }}">
+            <div class="template-card-header">
+                <div class="tpl-type-badge {{ 'income' if tpl.type == 'income' else 'expense' }}">
+                    {{ '💰 收入模板' if tpl.type == 'income' else '💸 支出模板' }}
+                </div>
+                <div class="tpl-status {{ 'active' if tpl.is_active else 'paused' }}">
+                    {{ '● 启用中' if tpl.is_active else '○ 已停用' }}
+                </div>
+            </div>
+            <h3 class="tpl-name">{{ tpl.name }}</h3>
+            <div class="tpl-details">
+                <div class="tpl-detail">
+                    <span class="detail-label">分类</span>
+                    <span class="detail-value">{{ tpl.category }}</span>
+                </div>
+                <div class="tpl-detail">
+                    <span class="detail-label">金额</span>
+                    <span class="detail-value amount {{ 'income' if tpl.type == 'income' else 'expense' }}">
+                        {{ '+' if tpl.type == 'income' else '-' }}¥{{ "%.2f"|format(tpl.amount) }}
+                    </span>
+                </div>
+                <div class="tpl-detail">
+                    <span class="detail-label">周期</span>
+                    <span class="detail-value">
+                        {% if tpl.cycle == 'daily' %}每天
+                        {% elif tpl.cycle == 'weekly' %}每周
+                            {% if tpl.cycle_day == 0 %}一{% elif tpl.cycle_day == 1 %}二{% elif tpl.cycle_day == 2 %}三{% elif tpl.cycle_day == 3 %}四{% elif tpl.cycle_day == 4 %}五{% elif tpl.cycle_day == 5 %}六{% else %}日{% endif %}
+                        {% elif tpl.cycle == 'monthly' %}每月{{ tpl.cycle_day }}号
+                        {% else %}每年{% endif %}
+                    </span>
+                </div>
+                {% if tpl.description %}
+                <div class="tpl-detail">
+                    <span class="detail-label">备注</span>
+                    <span class="detail-value desc">{{ tpl.description }}</span>
+                </div>
+                {% endif %}
+                {% if tpl.last_executed %}
+                <div class="tpl-detail">
+                    <span class="detail-label">上次执行</span>
+                    <span class="detail-value">{{ tpl.last_executed.strftime('%Y-%m-%d') }}</span>
+                </div>
+                {% endif %}
+            </div>
+            <div class="tpl-actions">
+                <form method="POST" action="{{ url_for('execute_template', template_id=tpl.id) }}" style="display:inline;">
+                    <button type="submit" class="btn btn-sm btn-primary">▶ 立即执行</button>
+                </form>
+                <form method="POST" action="{{ url_for('toggle_template', template_id=tpl.id) }}" style="display:inline;">
+                    <button type="submit" class="btn btn-sm btn-outline">
+                        {{ '⏸ 停用' if tpl.is_active else '▶ 启用' }}
+                    </button>
+                </form>
+                <form method="POST" action="{{ url_for('delete_template', template_id=tpl.id) }}"
+                      style="display:inline;" onsubmit="return confirm('确认删除此模板？');">
+                    <button type="submit" class="btn btn-sm btn-danger">🗑 删除</button>
+                </form>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p>📭 还没有模板</p>
+        <p class="small">创建周期收支模板，自动记账更省心！</p>
+        <a href="{{ url_for('record_entry') }}" class="btn btn-primary" style="margin-top: 12px;">创建第一个模板</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}编辑记录 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="form-page">
+    <h1 class="page-title">✏️ 编辑记录</h1>
+
+    <div class="form-card">
+        <form method="POST" action="{{ url_for('edit_record', record_id=record.id) }}" class="record-form">
+            <div class="form-group">
+                <label>收支类型</label>
+                <div class="radio-group">
+                    <label class="radio-label">
+                        <input type="radio" name="type" value="expense"
+                               {{ 'checked' if record.type == 'expense' }} onchange="toggleCategories()">
+                        <span class="radio-text expense-radio">💸 支出</span>
+                    </label>
+                    <label class="radio-label">
+                        <input type="radio" name="type" value="income"
+                               {{ 'checked' if record.type == 'income' }} onchange="toggleCategories()">
+                        <span class="radio-text income-radio">💰 收入</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="category">分类</label>
+                <select id="category" name="category" class="form-select" required>
+                    <optgroup label="支出分类" id="expense-categories"
+                              style="{{ 'display:none;' if record.type == 'income' }}">
+                        {% for c in expense_categories %}
+                        <option value="{{ c }}" {{ 'selected' if record.category == c }}>{{ c }}</option>
+                        {% endfor %}
+                    </optgroup>
+                    <optgroup label="收入分类" id="income-categories"
+                              style="{{ 'display:none;' if record.type == 'expense' }}">
+                        {% for c in income_categories %}
+                        <option value="{{ c }}" {{ 'selected' if record.category == c }}>{{ c }}</option>
+                        {% endfor %}
+                    </optgroup>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="amount">金额 (¥)</label>
+                <input type="number" id="amount" name="amount" step="0.01" min="0.01"
+                       value="{{ "%.2f"|format(record.amount) }}" class="form-input" required>
+            </div>
+
+            <div class="form-group">
+                <label for="date">日期</label>
+                <input type="date" id="date" name="date" class="form-input"
+                       value="{{ record.date.strftime('%Y-%m-%d') }}" required>
+            </div>
+
+            <div class="form-group">
+                <label for="description">备注（可选）</label>
+                <input type="text" id="description" name="description"
+                       value="{{ record.description or '' }}" class="form-input">
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-lg">💾 更新记录</button>
+                <a href="{{ url_for('records') }}" class="btn btn-outline btn-lg">取消</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function toggleCategories() {
+    const type = document.querySelector('input[name="type"]:checked').value;
+    document.getElementById('expense-categories').style.display = type === 'expense' ? '' : 'none';
+    document.getElementById('income-categories').style.display = type === 'income' ? '' : 'none';
+    document.getElementById('category').value = '';
+}
+</script>
+{% endblock %}

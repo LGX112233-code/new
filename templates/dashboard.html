@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+{% block title %}财务看板 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <h1 class="page-title">📊 财务看板</h1>
+
+    <!-- 概览卡片 -->
+    <div class="stats-cards">
+        <div class="stat-card income-card">
+            <div class="stat-icon">📈</div>
+            <div class="stat-info">
+                <div class="stat-label">本月收入</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(total_income) }}</div>
+            </div>
+        </div>
+        <div class="stat-card expense-card">
+            <div class="stat-icon">📉</div>
+            <div class="stat-info">
+                <div class="stat-label">本月支出</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(total_expense) }}</div>
+            </div>
+        </div>
+        <div class="stat-card balance-card">
+            <div class="stat-icon">💎</div>
+            <div class="stat-info">
+                <div class="stat-label">本月结余</div>
+                <div class="stat-value {{ 'positive' if balance >= 0 else 'negative' }}">
+                    ¥ {{ "%.2f"|format(balance) }}
+                </div>
+            </div>
+        </div>
+        <div class="stat-card today-card">
+            <div class="stat-icon">🕐</div>
+            <div class="stat-info">
+                <div class="stat-label">今日支出</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(today_expense) }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 预算预警卡片 -->
+    <div id="budgetAlert" class="budget-alert-area" style="display:none;"></div>
+
+    <!-- 图表区域 -->
+    <div class="charts-grid">
+        <div class="chart-card">
+            <h3>📅 月度收支趋势</h3>
+            <canvas id="trendChart"></canvas>
+        </div>
+        <div class="chart-card">
+            <h3>🍩 本月支出分类占比</h3>
+            <canvas id="categoryChart"></canvas>
+        </div>
+    </div>
+
+    <!-- 每日支出趋势 -->
+    <div class="chart-card full-width">
+        <h3>📊 本月每日支出</h3>
+        <canvas id="dailyChart"></canvas>
+    </div>
+
+    <!-- 最近记录 -->
+    <div class="recent-section">
+        <div class="section-header">
+            <h3>📋 最近记录</h3>
+            <a href="{{ url_for('records') }}" class="btn btn-sm btn-outline">查看全部</a>
+        </div>
+        {% if recent_records %}
+        <div class="record-list">
+            {% for r in recent_records %}
+            <div class="record-item">
+                <div class="record-category">
+                    <span class="category-tag {{ 'expense' if r.type == 'expense' else 'income' }}">
+                        {{ r.category }}
+                    </span>
+                </div>
+                <div class="record-desc">{{ r.description or '无备注' }}</div>
+                <div class="record-date">{{ r.date.strftime('%m-%d') }}</div>
+                <div class="record-amount {{ 'expense' if r.type == 'expense' else 'income' }}">
+                    {{ '-' if r.type == 'expense' else '+' }}¥{{ "%.2f"|format(r.amount) }}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-hint">还没有记录，<a href="{{ url_for('add_record') }}">开始记账</a>吧！</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ========== 月度趋势图 ==========
+fetch('/api/stats/trend')
+    .then(res => res.json())
+    .then(data => {
+        new Chart(document.getElementById('trendChart'), {
+            type: 'bar',
+            data: {
+                labels: data.map(d => d.label),
+                datasets: [
+                    {
+                        label: '收入',
+                        data: data.map(d => d.income),
+                        backgroundColor: 'rgba(34, 197, 94, 0.6)',
+                        borderColor: '#22c55e',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                    },
+                    {
+                        label: '支出',
+                        data: data.map(d => d.expense),
+                        backgroundColor: 'rgba(239, 68, 68, 0.6)',
+                        borderColor: '#ef4444',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { position: 'bottom' }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => '¥' + v }
+                    }
+                }
+            }
+        });
+    });
+
+// ========== 分类饼图 ==========
+fetch('/api/stats/summary')
+    .then(res => res.json())
+    .then(data => {
+        const categories = Object.keys(data.expense_by_category);
+        const values = Object.values(data.expense_by_category);
+        const colors = [
+            '#ef4444','#f97316','#eab308','#22c55e','#06b6d4',
+            '#3b82f6','#8b5cf6','#ec4899','#78716c','#84cc16',
+            '#14b8a6','#6366f1'
+        ];
+
+        new Chart(document.getElementById('categoryChart'), {
+            type: 'doughnut',
+            data: {
+                labels: categories,
+                datasets: [{
+                    data: values,
+                    backgroundColor: colors.slice(0, categories.length),
+                    borderWidth: 2,
+                    borderColor: '#fff',
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'right',
+                        labels: { padding: 16, usePointStyle: true }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => {
+                                const total = ctx.dataset.data.reduce((a,b) => a+b, 0);
+                                const pct = ((ctx.parsed / total) * 100).toFixed(1);
+                                return ` ${ctx.label}: ¥${ctx.parsed.toFixed(2)} (${pct}%)`;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    });
+
+// ========== 每日支出图 ==========
+fetch('/api/stats/daily')
+    .then(res => res.json())
+    .then(data => {
+        new Chart(document.getElementById('dailyChart'), {
+            type: 'line',
+            data: {
+                labels: data.map(d => d.day + '日'),
+                datasets: [{
+                    label: '每日支出',
+                    data: data.map(d => d.amount),
+                    borderColor: '#ef4444',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 4,
+                    pointHoverRadius: 6,
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: false }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => '¥' + v }
+                    }
+                }
+            }
+        });
+    });
+
+// ========== 预算预警检查 ==========
+fetch('/api/budget/alert_check')
+    .then(res => res.json())
+    .then(data => {
+        if (!data.configured || !data.has_alert) return;
+
+        const container = document.getElementById('budgetAlert');
+        container.style.display = 'block';
+
+        const total = data.total_status;
+        let html = '<div class="alert-card">';
+        html += '<div class="alert-header">';
+        html += '<span class="alert-icon">⚠️</span>';
+        html += '<span class="alert-title">预算预警提醒</span>';
+        html += '<a href="/budget" class="btn btn-sm btn-outline">管理预算</a>';
+        html += '</div>';
+        html += '<div class="alert-body">';
+
+        // 总预算条
+        const totalPct = Math.min(total.percentage, 100);
+        let totalBarClass = 'budget-bar-normal';
+        if (total.status === 'over') totalBarClass = 'budget-bar-over';
+        else if (total.status === 'warning') totalBarClass = 'budget-bar-warning';
+
+        html += `<div class="budget-summary-bar">
+            <div class="budget-bar-label">
+                <span>总预算</span>
+                <span class="${total.status === 'over' ? 'text-danger' : total.status === 'warning' ? 'text-warning' : ''}">
+                    ¥${total.total_spent.toFixed(0)} / ¥${total.total_budget.toFixed(0)}
+                    (${total.percentage}%)
+                </span>
+            </div>
+            <div class="budget-bar-bg">
+                <div class="budget-bar-fill ${totalBarClass}" style="width:${totalPct}%"></div>
+            </div>
+        </div>`;
+
+        // 超支/预警分类
+        if (data.over_count > 0) {
+            html += `<div class="alert-subtitle alert-over">🔴 已超支分类 (${data.over_count}): ${data.over_categories.join('、')}</div>`;
+        }
+        if (data.warning_count > 0) {
+            html += `<div class="alert-subtitle alert-warn">🟡 接近预算分类 (${data.warning_count}): ${data.warning_categories.join('、')}</div>`;
+        }
+
+        html += '</div></div>';
+        container.innerHTML = html;
+    });
+</script>
+{% endblock %}

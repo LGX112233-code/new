@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}数据检索 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="search-page">
+    <div class="page-header">
+        <h1 class="page-title">🔍 数据检索</h1>
+        <div class="header-actions">
+            <button class="btn btn-outline" onclick="resetSearch()">🔄 重置</button>
+            <button class="btn btn-primary" onclick="exportSearchCSV()">📥 导出CSV</button>
+        </div>
+    </div>
+
+    <!-- 搜索面板 -->
+    <div class="search-panel">
+        <div class="search-row">
+            <div class="form-group" style="flex:2;">
+                <label class="form-label">关键字</label>
+                <input type="text" id="searchKeyword" class="form-input"
+                    placeholder="搜索备注、分类名称..." onkeydown="if(event.key==='Enter')doSearch()">
+            </div>
+            <div class="form-group" style="flex:1;">
+                <label class="form-label">类型</label>
+                <select id="searchType" class="form-select">
+                    <option value="">全部</option>
+                    <option value="expense">支出</option>
+                    <option value="income">收入</option>
+                </select>
+            </div>
+            <div class="form-group" style="flex:1;">
+                <label class="form-label">排序</label>
+                <select id="searchSort" class="form-select">
+                    <option value="date_desc">日期降序</option>
+                    <option value="date_asc">日期升序</option>
+                    <option value="amount_desc">金额降序</option>
+                    <option value="amount_asc">金额升序</option>
+                </select>
+            </div>
+        </div>
+        <div class="search-row">
+            <div class="form-group">
+                <label class="form-label">日期从</label>
+                <input type="date" id="searchDateFrom" class="form-input">
+            </div>
+            <div class="form-group">
+                <label class="form-label">日期到</label>
+                <input type="date" id="searchDateTo" class="form-input">
+            </div>
+            <div class="form-group">
+                <label class="form-label">金额 ≥</label>
+                <input type="number" id="searchAmountMin" class="form-input" placeholder="最低金额" step="0.01">
+            </div>
+            <div class="form-group">
+                <label class="form-label">金额 ≤</label>
+                <input type="number" id="searchAmountMax" class="form-input" placeholder="最高金额" step="0.01">
+            </div>
+        </div>
+        <div class="search-row">
+            <div class="form-group" style="flex:1;">
+                <label class="form-label">分类（可多选）</label>
+                <div class="category-checkboxes" id="categoryCheckboxes">
+                    <span class="empty-hint">加载分类中...</span>
+                </div>
+            </div>
+        </div>
+        <div class="search-actions">
+            <button class="btn btn-primary btn-lg" onclick="doSearch()">🔍 搜索</button>
+            <span class="search-result-hint" id="searchHint"></span>
+        </div>
+    </div>
+
+    <!-- 搜索结果汇总 -->
+    <div class="search-summary" id="searchSummary" style="display:none;">
+        <div class="summary-item">
+            <span class="summary-label">找到记录</span>
+            <span class="summary-value" id="summaryCount">0</span>
+            <span class="summary-unit">条</span>
+        </div>
+        <div class="summary-item income">
+            <span class="summary-label">收入合计</span>
+            <span class="summary-value">¥<span id="summaryIncome">0.00</span></span>
+        </div>
+        <div class="summary-item expense">
+            <span class="summary-label">支出合计</span>
+            <span class="summary-value">¥<span id="summaryExpense">0.00</span></span>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">净额</span>
+            <span class="summary-value" id="summaryNet">¥0.00</span>
+        </div>
+    </div>
+
+    <!-- 结果表格 -->
+    <div class="record-table-wrapper" id="searchResults">
+        <p class="empty-hint" style="text-align:center;padding:40px;">
+            输入条件后点击「搜索」查看结果
+        </p>
+    </div>
+
+    <!-- 分页 -->
+    <div class="pagination" id="searchPagination" style="display:none;"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const EXPENSE_CATS = ['餐饮美食','交通出行','购物消费','住房物业','医疗健康','教育学习',
+    '休闲娱乐','通讯网络','服饰美容','生活日用','人情往来','其他支出'];
+const INCOME_CATS = ['工资薪酬','奖金分红','投资收益','兼职副业','礼金红包','退款返利','其他收入'];
+
+let currentPage = 1;
+let lastSearchParams = null;
+
+// 初始化分类复选框
+function initCategories() {
+    const container = document.getElementById('categoryCheckboxes');
+    let html = '';
+    html += '<div class="cat-group"><div class="cat-group-title">支出分类</div>';
+    EXPENSE_CATS.forEach(c => {
+        html += `<label class="cat-checkbox"><input type="checkbox" value="${c}" class="cat-cb"> ${c}</label>`;
+    });
+    html += '</div>';
+    html += '<div class="cat-group"><div class="cat-group-title">收入分类</div>';
+    INCOME_CATS.forEach(c => {
+        html += `<label class="cat-checkbox"><input type="checkbox" value="${c}" class="cat-cb"> ${c}</label>`;
+    });
+    html += '</div>';
+    container.innerHTML = html;
+}
+initCategories();
+
+function getSearchParams() {
+    const categories = Array.from(document.querySelectorAll('.cat-cb:checked'))
+        .map(cb => cb.value).join(',');
+    return {
+        keyword: document.getElementById('searchKeyword').value.trim(),
+        type: document.getElementById('searchType').value,
+        categories: categories,
+        date_from: document.getElementById('searchDateFrom').value,
+        date_to: document.getElementById('searchDateTo').value,
+        amount_min: document.getElementById('searchAmountMin').value,
+        amount_max: document.getElementById('searchAmountMax').value,
+        sort_by: document.getElementById('searchSort').value,
+    };
+}
+
+function doSearch(page = 1) {
+    currentPage = page;
+    const params = getSearchParams();
+    lastSearchParams = params;
+
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) query.append(k, v); });
+    query.append('page', page);
+
+    fetch(`/api/search?${query.toString()}`)
+        .then(res => res.json())
+        .then(data => {
+            renderSummary(data);
+            renderTable(data);
+            renderPagination(data);
+            document.getElementById('searchHint').textContent =
+                data.total > 0 ? `共 ${data.total} 条结果` : '';
+        });
+}
+
+function renderSummary(data) {
+    const el = document.getElementById('searchSummary');
+    el.style.display = data.total > 0 ? 'flex' : 'none';
+    document.getElementById('summaryCount').textContent = data.total;
+    document.getElementById('summaryIncome').textContent = data.total_income.toFixed(2);
+    document.getElementById('summaryExpense').textContent = data.total_expense.toFixed(2);
+    const net = data.total_income - data.total_expense;
+    const netEl = document.getElementById('summaryNet');
+    netEl.textContent = (net >= 0 ? '¥' : '-¥') + Math.abs(net).toFixed(2);
+    netEl.style.color = net >= 0 ? 'var(--success)' : 'var(--danger)';
+}
+
+function renderTable(data) {
+    const container = document.getElementById('searchResults');
+    if (!data.records.length) {
+        container.innerHTML = '<p class="empty-hint" style="text-align:center;padding:40px;">无匹配记录</p>';
+        return;
+    }
+    let html = `<table class="record-table">
+        <thead><tr>
+            <th>日期</th><th>类型</th><th>分类</th><th>金额</th><th>备注</th><th>来源</th>
+        </tr></thead><tbody>`;
+    data.records.forEach(r => {
+        html += `<tr>
+            <td>${r.date}</td>
+            <td><span class="badge ${r.type === 'income' ? 'badge-income' : 'badge-expense'}">
+                ${r.type === 'income' ? '收入' : '支出'}</span></td>
+            <td>${r.category}</td>
+            <td class="amount-cell ${r.type}">
+                ${r.type === 'expense' ? '-' : '+'}¥${r.amount.toFixed(2)}</td>
+            <td class="desc-cell">${r.description || '-'}</td>
+            <td>${r.source === 'import' ? '📥导入' : r.source === 'template' ? '📋模板' : '✏️手动'}</td>
+        </tr>`;
+    });
+    html += '</tbody></table>';
+    container.innerHTML = html;
+}
+
+function renderPagination(data) {
+    const el = document.getElementById('searchPagination');
+    if (data.pages <= 1) { el.style.display = 'none'; return; }
+    el.style.display = 'flex';
+    let html = '';
+    if (data.has_prev) {
+        html += `<button class="btn btn-outline btn-sm" onclick="doSearch(${data.page - 1})">上一页</button>`;
+    }
+    html += `<span class="page-info">第 ${data.page} / ${data.pages} 页</span>`;
+    if (data.has_next) {
+        html += `<button class="btn btn-outline btn-sm" onclick="doSearch(${data.page + 1})">下一页</button>`;
+    }
+    el.innerHTML = html;
+}
+
+function resetSearch() {
+    document.getElementById('searchKeyword').value = '';
+    document.getElementById('searchType').value = '';
+    document.getElementById('searchSort').value = 'date_desc';
+    document.getElementById('searchDateFrom').value = '';
+    document.getElementById('searchDateTo').value = '';
+    document.getElementById('searchAmountMin').value = '';
+    document.getElementById('searchAmountMax').value = '';
+    document.querySelectorAll('.cat-cb').forEach(cb => cb.checked = false);
+    document.getElementById('searchResults').innerHTML =
+        '<p class="empty-hint" style="text-align:center;padding:40px;">输入条件后点击「搜索」查看结果</p>';
+    document.getElementById('searchSummary').style.display = 'none';
+    document.getElementById('searchPagination').style.display = 'none';
+    document.getElementById('searchHint').textContent = '';
+}
+
+function exportSearchCSV() {
+    if (!lastSearchParams) { alert('请先执行搜索'); return; }
+    const query = new URLSearchParams();
+    Object.entries(lastSearchParams).forEach(([k, v]) => { if (v) query.append(k, v); });
+    query.set('export', '1');
+    window.open(`/export/csv?${query.toString()}`, '_blank');
+}
+</script>
+{% endblock %}
